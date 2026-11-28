@@ -8,3 +8,6 @@ export * from "./response";
 export * from "./launcher";
 export * from "./energy";
 export * from "./world";
+export * from "./flipper";
+export * from "./mesa";
+export * from "./juego";
