@@ -67,13 +67,22 @@ export interface EntradasUsuario {
 /** Evento de colisión producido durante un paso. */
 export interface EventoColision {
   instante: number; // s, tiempo simulado en que ocurre el impacto
-  tipo: "circular" | "plano";
+  tipo: "circular" | "plano" | "flipper";
   indice: number; // posición del obstáculo en su lista
-  energiaDisipada: number; // J
+  rapidezAntes: number; // m/s, |v| justo antes del impacto
+  rapidezDespues: number; // m/s, |v| justo después del impacto
+  energiaDisipada: number; // J, ½·m·(1 − e²)·vn² con vn medida respecto de la superficie (siempre >= 0)
+  trabajoFlipper: number; // J, energía que la superficie móvil entrega a la bola (0 en obstáculos fijos)
 }
 
 /** Resultado de avanzar la simulación un paso. */
 export interface ResultadoPaso {
   estado: EstadoGlobal;
   eventos: EventoColision[];
+  /**
+   * J, variación de energía mecánica (K + Ug) de la bola en el paso que no proviene de un impacto:
+   * trabajo del flipper mientras la empuja o la lleva en contacto sostenido (positivo = la bola gana energía).
+   * Balance del paso: E_antes − E_después = Σ energiaDisipada − Σ trabajoFlipper − trabajoContactoFlipper.
+   */
+  trabajoContactoFlipper: number;
 }

@@ -147,6 +147,14 @@ export class PanelControles {
     }
   }
 
+  public iniciar(): void {
+    if (!this.reproduciendo) {
+      this.reproduciendo = true;
+      this.actualizarBotonPlay();
+      this.callbacks.onTogglePlay(true);
+    }
+  }
+
   public pausar(): void {
     if (this.reproduciendo) {
       this.reproduciendo = false;

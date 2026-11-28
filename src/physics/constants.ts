@@ -35,3 +35,12 @@ export const E_FLIPPER = 0.5;
 
 // Paso de integración fijo
 export const DT = 1 / 240; // s
+
+
+// Reglas del juego
+export const VIDAS_INICIALES = 3;
+export const PUNTOS_BUMPER = 100;
+export const PUNTOS_RESORTE = 10;
+export const BONUS_DURACION = 10; // s de tiempo simulado
+export const BONUS_MULTIPLICADOR = 2;
+export const BONUS_PUNTOS = 500;

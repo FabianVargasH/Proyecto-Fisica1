@@ -1,5 +1,5 @@
 import type { EstadoGlobal, EventoColision, Vec2 } from "../physics/index";
-import { ANCHO_MESA, LARGO_MESA, norma } from "../physics/index";
+import { ANCHO_MESA, COMPRESION_MAXIMA, LARGO_MESA, PUNTOS_BUMPER, PUNTOS_PLANOS, norma, segmentoFlipper } from "../physics/index";
 
 export interface EfectoImpacto {
   x: number;
@@ -15,7 +15,31 @@ export interface RendererOptions {
   mostrarRejilla?: boolean;
 }
 
+/** Información de la partida que solo la interfaz necesita para colorear. */
+export interface InfoJuego {
+  partida: boolean; // true: dibuja flippers, lanzador y resortes que puntúan
+  bonus: boolean;
+  tocados: readonly boolean[]; // bumpers tocados desde el último bonus
+}
+
+const COLOR = {
+  fondoArriba: "#14265a",
+  fondoAbajo: "#070a1c",
+  rejilla: "rgba(148, 163, 184, 0.07)",
+  etiqueta: "rgba(148, 163, 184, 0.4)",
+  pared: "#38bdf8",
+  resorte: "#f472b6",
+  bumper: "#a855f7",
+  bumperTocado: "#22d3ee",
+  bonus: "#fbbf24",
+  flipper: "#f97316",
+  flipperActivo: "#fde047",
+  vector: "#a3e635",
+};
+
 export class MesaRenderer {
+  private juego: InfoJuego = { partida: false, bonus: false, tocados: [] };
+  private destellos: number[] = [];
   private ctx: CanvasRenderingContext2D;
   private escala = 600; // px por metro
   private offsetX = 0;
@@ -36,6 +60,10 @@ export class MesaRenderer {
     this.redimensionar();
   }
 
+  setJuego(info: InfoJuego): void {
+    this.juego = info;
+  }
+
   setOpciones(opcionesParciales: Partial<RendererOptions>): void {
     this.opciones = { ...this.opciones, ...opcionesParciales };
   }
@@ -50,13 +78,11 @@ export class MesaRenderer {
     this.canvas.width = Math.round(anchoCss * dpr);
     this.canvas.height = Math.round(altoCss * dpr);
 
-    const margen = 16 * dpr;
+    const margen = 6 * dpr;
     const anchoDisponible = this.canvas.width - margen * 2;
     const altoDisponible = this.canvas.height - margen * 2;
 
-    const escalaX = anchoDisponible / ANCHO_MESA;
-    const escalaY = altoDisponible / LARGO_MESA;
-    this.escala = Math.min(escalaX, escalaY);
+    this.escala = Math.min(anchoDisponible / ANCHO_MESA, altoDisponible / LARGO_MESA);
 
     this.offsetX = (this.canvas.width - ANCHO_MESA * this.escala) / 2;
     this.offsetY = (this.canvas.height - LARGO_MESA * this.escala) / 2;
@@ -65,15 +91,16 @@ export class MesaRenderer {
   limpiarRastro(): void {
     this.rastro = [];
     this.efectosImpacto = [];
+    this.destellos = [];
   }
 
   agregarImpacto(posicionMesa: Vec2): void {
     this.efectosImpacto.push({
       x: posicionMesa.x,
       y: posicionMesa.y,
-      radioMaximo: 18 * (window.devicePixelRatio || 1),
+      radioMaximo: 22 * (window.devicePixelRatio || 1),
       radioActual: 4 * (window.devicePixelRatio || 1),
-      opacidad: 0.8,
+      opacidad: 0.9,
     });
   }
 
@@ -97,57 +124,34 @@ export class MesaRenderer {
     const ctx = this.ctx;
     const dpr = window.devicePixelRatio || 1;
 
-    for (const evento of eventos) {
-      if (evento.tipo === "plano" && estado.obstaculosPlanos[evento.indice]) {
-        this.agregarImpacto(estado.bola.posicion);
-      } else if (evento.tipo === "circular" && estado.obstaculosCirculares[evento.indice]) {
-        this.agregarImpacto(estado.bola.posicion);
-      }
+    for (const e of eventos) {
+      this.agregarImpacto(estado.bola.posicion);
+      if (e.tipo === "circular") this.destellos[e.indice] = 1;
     }
 
     if (this.opciones.mostrarRastro) {
       this.rastro.push({ ...estado.bola.posicion });
-      if (this.rastro.length > this.maxPuntosRastro) {
-        this.rastro.shift();
-      }
+      if (this.rastro.length > this.maxPuntosRastro) this.rastro.shift();
     }
 
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-
     ctx.save();
     ctx.translate(this.offsetX, this.offsetY);
 
-    // 1. Superficie limpia
     this.dibujarSuperficieMesa();
-
-    // 2. Rejilla métrica
-    if (this.opciones.mostrarRejilla) {
-      this.dibujarRejillaMetrica();
-    }
-
-    // 3. Obstáculos planos
+    if (this.opciones.mostrarRejilla) this.dibujarRejillaMetrica(dpr);
     this.dibujarObstaculosPlanos(estado);
+    this.dibujarObstaculosCirculares(estado, dpr);
 
-    // 4. Obstáculos circulares
-    this.dibujarObstaculosCirculares(estado);
-
-    // 5. Rastro
-    if (this.opciones.mostrarRastro && this.rastro.length > 1) {
-      this.dibujarRastro();
+    if (this.juego.partida) {
+      this.dibujarLanzador(estado);
+      this.dibujarFlippers(estado, dpr);
     }
 
-    // 6. Impactos
+    if (this.opciones.mostrarRastro && this.rastro.length > 1) this.dibujarRastro();
     this.dibujarEfectosImpacto();
-
-    // 7. Bola
     this.dibujarBola(estado);
-
-    // 8. Vector
-    if (this.opciones.mostrarVectores) {
-      this.dibujarVectorVelocidad(estado);
-    }
-
-    // 9. Marco
+    if (this.opciones.mostrarVectores) this.dibujarVectorVelocidad(estado);
     this.dibujarMarcoMesa(estado, dpr);
 
     ctx.restore();
@@ -157,36 +161,33 @@ export class MesaRenderer {
     const ctx = this.ctx;
     const w = ANCHO_MESA * this.escala;
     const h = LARGO_MESA * this.escala;
-
-    ctx.fillStyle = "#ffffff";
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, COLOR.fondoArriba);
+    g.addColorStop(1, COLOR.fondoAbajo);
+    ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }
 
-  private dibujarRejillaMetrica(): void {
+  private dibujarRejillaMetrica(dpr: number): void {
     const ctx = this.ctx;
-    const pasoMetrico = 0.1;
+    const paso = 0.1;
     ctx.save();
-    ctx.strokeStyle = "#f1f3f5";
+    ctx.strokeStyle = COLOR.rejilla;
     ctx.lineWidth = 1;
-
-    for (let x = pasoMetrico; x < ANCHO_MESA; x += pasoMetrico) {
-      const px = x * this.escala;
+    for (let x = paso; x < ANCHO_MESA; x += paso) {
       ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, LARGO_MESA * this.escala);
+      ctx.moveTo(x * this.escala, 0);
+      ctx.lineTo(x * this.escala, LARGO_MESA * this.escala);
       ctx.stroke();
     }
-
-    for (let y = pasoMetrico; y < LARGO_MESA; y += pasoMetrico) {
-      const py = y * this.escala;
+    for (let y = paso; y < LARGO_MESA; y += paso) {
       ctx.beginPath();
-      ctx.moveTo(0, py);
-      ctx.lineTo(ANCHO_MESA * this.escala, py);
+      ctx.moveTo(0, y * this.escala);
+      ctx.lineTo(ANCHO_MESA * this.escala, y * this.escala);
       ctx.stroke();
     }
-
-    ctx.fillStyle = "#adb5bd";
-    ctx.font = "10px monospace";
+    ctx.fillStyle = COLOR.etiqueta;
+    ctx.font = `${Math.round(9 * dpr)}px monospace`;
     for (let y = 0.2; y < LARGO_MESA; y += 0.2) {
       ctx.fillText(`${y.toFixed(1)}m`, 4, y * this.escala - 3);
     }
@@ -196,61 +197,151 @@ export class MesaRenderer {
   private dibujarObstaculosPlanos(estado: EstadoGlobal): void {
     const ctx = this.ctx;
     ctx.save();
-    for (const plano of estado.obstaculosPlanos) {
-      const x1 = plano.p1.x * this.escala;
-      const y1 = plano.p1.y * this.escala;
-      const x2 = plano.p2.x * this.escala;
-      const y2 = plano.p2.y * this.escala;
-
-      ctx.strokeStyle = "#198754";
-      ctx.lineWidth = 4;
-      ctx.lineCap = "round";
+    ctx.lineCap = "round";
+    estado.obstaculosPlanos.forEach((plano, i) => {
+      const puntua = this.juego.partida && (PUNTOS_PLANOS[i] ?? 0) > 0;
+      const color = puntua ? COLOR.resorte : COLOR.pared;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = puntua ? 14 : 8;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = puntua ? 6 : 4;
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.moveTo(plano.p1.x * this.escala, plano.p1.y * this.escala);
+      ctx.lineTo(plano.p2.x * this.escala, plano.p2.y * this.escala);
       ctx.stroke();
-    }
+    });
     ctx.restore();
   }
 
-  private dibujarObstaculosCirculares(estado: EstadoGlobal): void {
+  private dibujarFlippers(estado: EstadoGlobal, dpr: number): void {
+    const ctx = this.ctx;
+    const e = this.escala;
+    ctx.save();
+    estado.flippers.forEach((f, i) => {
+      const { p1, p2 } = segmentoFlipper(f);
+      const activo = Math.abs(f.angulo - f.anguloReposo) > 1e-6;
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const l = Math.hypot(dx, dy);
+      const nx = -dy / l;
+      const ny = dx / l;
+      const r1 = 0.011 * e;
+      const r2 = 0.0055 * e;
+      const color = activo ? COLOR.flipperActivo : COLOR.flipper;
+
+      ctx.shadowColor = color;
+      ctx.shadowBlur = activo ? 22 : 8;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(p1.x * e + nx * r1, p1.y * e + ny * r1);
+      ctx.lineTo(p2.x * e + nx * r2, p2.y * e + ny * r2);
+      ctx.arc(p2.x * e, p2.y * e, r2, Math.atan2(ny, nx), Math.atan2(ny, nx) + Math.PI, true);
+      ctx.lineTo(p1.x * e - nx * r1, p1.y * e - ny * r1);
+      ctx.arc(p1.x * e, p1.y * e, r1, Math.atan2(ny, nx) + Math.PI, Math.atan2(ny, nx), true);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#0b1030";
+      ctx.beginPath();
+      ctx.arc(p1.x * e, p1.y * e, r1 * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tecla que acciona este flipper
+      const kx = p1.x * e + (i === 0 ? -0.025 : 0.025) * e;
+      const ky = (p1.y + 0.062) * e;
+      const w = 20 * dpr;
+      const h = 17 * dpr;
+      ctx.fillStyle = activo ? COLOR.flipperActivo : "rgba(15, 23, 42, 0.9)";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath();
+      ctx.roundRect(kx - w / 2, ky - h / 2, w, h, 4 * dpr);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = activo ? "#0b1030" : color;
+      ctx.font = `bold ${Math.round(12 * dpr)}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(i === 0 ? "←" : "→", kx, ky + 0.5 * dpr);
+    });
+    ctx.restore();
+  }
+
+  /** Resorte del lanzador bajo el carril; el recorrido dibujado es proporcional a la compresión (solo visual). */
+  private dibujarLanzador(estado: EstadoGlobal): void {
+    const ctx = this.ctx;
+    const x = 0.525 * this.escala;
+    const yPiso = 1.0 * this.escala;
+    const yBase = LARGO_MESA * this.escala;
+    const frac = Math.min(1, estado.lanzador.compresion / COMPRESION_MAXIMA);
+    const yCabeza = yPiso + frac * (yBase - yPiso) * 0.9;
+    ctx.save();
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, yBase);
+    const tramos = 6;
+    for (let i = 1; i <= tramos; i++) {
+      ctx.lineTo(x + (i % 2 === 0 ? -6 : 6), yBase + ((yCabeza - yBase) * i) / tramos);
+    }
+    ctx.stroke();
+    ctx.shadowColor = "#ef4444";
+    ctx.shadowBlur = 8 + 14 * frac;
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.roundRect(x - 11, yCabeza - 4, 22, 6, 3);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private dibujarObstaculosCirculares(estado: EstadoGlobal, dpr: number): void {
     const ctx = this.ctx;
     ctx.save();
-    for (const obstaculo of estado.obstaculosCirculares) {
-      const cx = obstaculo.centro.x * this.escala;
-      const cy = obstaculo.centro.y * this.escala;
-      const r = obstaculo.radio * this.escala;
+    estado.obstaculosCirculares.forEach((o, i) => {
+      const cx = o.centro.x * this.escala;
+      const cy = o.centro.y * this.escala;
+      const r = o.radio * this.escala;
+      const destello = this.destellos[i] ?? 0;
+      const base = this.juego.bonus ? COLOR.bonus : this.juego.tocados[i] ? COLOR.bumperTocado : COLOR.bumper;
 
-      ctx.fillStyle = "#198754";
+      ctx.shadowColor = base;
+      ctx.shadowBlur = 10 + 26 * destello;
+      ctx.fillStyle = base;
       ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r * (1 + 0.08 * destello), 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = "#ffffff";
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = destello > 0.2 ? "#f5f3ff" : "#0b1030";
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 0.45, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = "#146c43";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
+      if (this.juego.partida) {
+        ctx.fillStyle = destello > 0.2 ? "#0b1030" : base;
+        ctx.font = `bold ${Math.round(r * 0.55)}px system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${PUNTOS_BUMPER}`, cx, cy + dpr * 0.5);
+      }
+      this.destellos[i] = Math.max(0, destello - 0.07);
+    });
     ctx.restore();
   }
 
   private dibujarRastro(): void {
     const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = "rgba(108, 117, 125, 0.4)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    for (let i = 0; i < this.rastro.length; i++) {
-      const px = this.rastro[i].x * this.escala;
-      const py = this.rastro[i].y * this.escala;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+    ctx.lineCap = "round";
+    const n = this.rastro.length;
+    for (let i = 1; i < n; i++) {
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(i / n) * 0.55})`;
+      ctx.lineWidth = 1 + (i / n) * 2.5;
+      ctx.beginPath();
+      ctx.moveTo(this.rastro[i - 1].x * this.escala, this.rastro[i - 1].y * this.escala);
+      ctx.lineTo(this.rastro[i].x * this.escala, this.rastro[i].y * this.escala);
+      ctx.stroke();
     }
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -259,21 +350,15 @@ export class MesaRenderer {
     ctx.save();
     for (let i = this.efectosImpacto.length - 1; i >= 0; i--) {
       const ef = this.efectosImpacto[i];
-      const px = ef.x * this.escala;
-      const py = ef.y * this.escala;
-
-      ctx.strokeStyle = `rgba(220, 53, 69, ${ef.opacidad})`;
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${ef.opacidad})`;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(px, py, ef.radioActual, 0, Math.PI * 2);
+      ctx.arc(ef.x * this.escala, ef.y * this.escala, ef.radioActual, 0, Math.PI * 2);
       ctx.stroke();
 
-      ef.radioActual += 1.4;
-      ef.opacidad -= 0.06;
-
-      if (ef.opacidad <= 0 || ef.radioActual >= ef.radioMaximo) {
-        this.efectosImpacto.splice(i, 1);
-      }
+      ef.radioActual += 1.6;
+      ef.opacidad -= 0.07;
+      if (ef.opacidad <= 0 || ef.radioActual >= ef.radioMaximo) this.efectosImpacto.splice(i, 1);
     }
     ctx.restore();
   }
@@ -282,68 +367,48 @@ export class MesaRenderer {
     const ctx = this.ctx;
     const bx = estado.bola.posicion.x * this.escala;
     const by = estado.bola.posicion.y * this.escala;
-    const radioPx = Math.max(4, estado.bola.radio * this.escala);
+    const r = Math.max(5, estado.bola.radio * this.escala);
 
     ctx.save();
-
-    // Sombra suave
-    ctx.fillStyle = "rgba(0, 0, 0, 0.15)";
+    const g = ctx.createRadialGradient(bx - r * 0.35, by - r * 0.35, r * 0.1, bx, by, r);
+    g.addColorStop(0, "#ffffff");
+    g.addColorStop(0.45, "#cbd5e1");
+    g.addColorStop(1, "#475569");
+    ctx.shadowColor = "#7dd3fc";
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(bx + 1, by + 1.5, radioPx, 0, Math.PI * 2);
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
     ctx.fill();
-
-    // Cuerpo de la bola
-    ctx.fillStyle = "#343a40";
-    ctx.beginPath();
-    ctx.arc(bx, by, radioPx, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Reflejo
-    ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-    ctx.beginPath();
-    ctx.arc(bx - radioPx * 0.3, by - radioPx * 0.3, radioPx * 0.35, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.restore();
   }
 
   private dibujarVectorVelocidad(estado: EstadoGlobal): void {
     const ctx = this.ctx;
     const v = estado.bola.velocidad;
-    const rap = norma(v);
-    if (rap < 0.02) return;
+    if (norma(v) < 0.02) return;
 
     const bx = estado.bola.posicion.x * this.escala;
     const by = estado.bola.posicion.y * this.escala;
-
-    const escalaVector = 25;
-    const vxPx = v.x * escalaVector;
-    const vyPx = v.y * escalaVector;
-    const longitud = Math.sqrt(vxPx * vxPx + vyPx * vyPx);
+    const vxPx = v.x * 25;
+    const vyPx = v.y * 25;
 
     ctx.save();
-    ctx.strokeStyle = "#0d6efd";
-    ctx.fillStyle = "#0d6efd";
-    ctx.lineWidth = 1.5;
-
+    ctx.strokeStyle = COLOR.vector;
+    ctx.fillStyle = COLOR.vector;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(bx, by);
     ctx.lineTo(bx + vxPx, by + vyPx);
     ctx.stroke();
 
-    if (longitud > 6) {
-      const angulo = Math.atan2(vyPx, vxPx);
-      const tamanoCabeza = 6;
+    if (Math.hypot(vxPx, vyPx) > 6) {
+      const a = Math.atan2(vyPx, vxPx);
+      const t = 6;
       ctx.beginPath();
       ctx.moveTo(bx + vxPx, by + vyPx);
-      ctx.lineTo(
-        bx + vxPx - tamanoCabeza * Math.cos(angulo - Math.PI / 6),
-        by + vyPx - tamanoCabeza * Math.sin(angulo - Math.PI / 6),
-      );
-      ctx.lineTo(
-        bx + vxPx - tamanoCabeza * Math.cos(angulo + Math.PI / 6),
-        by + vyPx - tamanoCabeza * Math.sin(angulo + Math.PI / 6),
-      );
+      ctx.lineTo(bx + vxPx - t * Math.cos(a - Math.PI / 6), by + vyPx - t * Math.sin(a - Math.PI / 6));
+      ctx.lineTo(bx + vxPx - t * Math.cos(a + Math.PI / 6), by + vyPx - t * Math.sin(a + Math.PI / 6));
       ctx.closePath();
       ctx.fill();
     }
@@ -356,28 +421,30 @@ export class MesaRenderer {
     const h = LARGO_MESA * this.escala;
 
     ctx.save();
-
-    ctx.strokeStyle = "#ced4da";
-    ctx.lineWidth = 1.5 * dpr;
+    ctx.strokeStyle = this.juego.bonus ? `rgba(251, 191, 36, ${0.6 + 0.4 * Math.sin(performance.now() / 150)})` : "#1e3a8a";
+    ctx.lineWidth = (this.juego.bonus ? 4 : 2) * dpr;
     ctx.strokeRect(0, 0, w, h);
 
-    const anguloDeg = ((estado.mesa.inclinacion * 180) / Math.PI).toFixed(1);
-    const aEfectiva = (estado.mesa.gravedad * Math.sin(estado.mesa.inclinacion)).toFixed(2);
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(6, 6, 126, 34);
-    ctx.strokeStyle = "#ced4da";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(6, 6, 126, 34);
-
-    ctx.fillStyle = "#212529";
-    ctx.font = `600 ${Math.max(10, 11 * dpr * 0.7)}px system-ui, sans-serif`;
-    ctx.fillText(`θ = ${anguloDeg}°`, 12, 19);
-
-    ctx.fillStyle = "#198754";
-    ctx.font = `500 ${Math.max(9, 10 * dpr * 0.7)}px monospace`;
-    ctx.fillText(`a = ${aEfectiva} m/s²`, 12, 31);
-
+    // En los laboratorios no hay HUD: se muestran θ y a sobre la mesa.
+    if (!this.juego.partida) {
+      const anguloDeg = ((estado.mesa.inclinacion * 180) / Math.PI).toFixed(1);
+      const aEfectiva = (estado.mesa.gravedad * Math.sin(estado.mesa.inclinacion)).toFixed(2);
+      ctx.fillStyle = "rgba(7, 11, 26, 0.8)";
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.5)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(8, 8, 126 * dpr * 0.8, 36 * dpr * 0.8, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#e6ecff";
+      ctx.font = `600 ${Math.round(11 * dpr)}px system-ui, sans-serif`;
+      ctx.fillText(`θ = ${anguloDeg}°`, 14, 8 + 14 * dpr);
+      ctx.fillStyle = "#4ade80";
+      ctx.font = `${Math.round(10 * dpr)}px monospace`;
+      ctx.fillText(`a = ${aEfectiva} m/s²`, 14, 8 + 26 * dpr);
+    }
     ctx.restore();
   }
 }

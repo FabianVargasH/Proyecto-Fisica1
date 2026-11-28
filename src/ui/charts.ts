@@ -18,7 +18,7 @@ export const VENTANA_S = 10;
 const PASO_MUESTREO_S = 1 / 60;
 
 export interface GraficaRapidez {
-  registrar(tiempo: number, velocidad: Vec2, colisiones?: readonly EventoColision[]): void;
+  registrar(tiempo: number, velocidad: Vec2, colisiones?: readonly EventoColision[], intervencion?: string | null): void;
   reiniciar(): void;
   destruir(): void;
 }
@@ -26,6 +26,7 @@ export interface GraficaRapidez {
 export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
   const curva = new SerieTemporal(VENTANA_S, PASO_MUESTREO_S);
   const choques = new SerieTemporal(VENTANA_S, 0);
+  const intervenciones = new SerieTemporal(VENTANA_S, 0);
 
   const grafica = new Chart(canvas, {
     type: "scatter",
@@ -35,8 +36,8 @@ export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
           label: "Rapidez de la bola",
           data: curva.datos,
           showLine: true,
-          borderColor: "#15803d",
-          backgroundColor: "#15803d",
+          borderColor: "#4ade80",
+          backgroundColor: "#4ade80",
           borderWidth: 2,
           pointRadius: 0,
           tension: 0,
@@ -45,10 +46,19 @@ export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
           label: "Colisión",
           data: choques.datos,
           showLine: false,
-          borderColor: "#dc2626",
-          backgroundColor: "#dc2626",
+          borderColor: "#f87171",
+          backgroundColor: "#f87171",
           pointRadius: 5,
           pointStyle: "circle",
+        },
+        {
+          label: "Lanzamiento / reposición de bola",
+          data: intervenciones.datos,
+          showLine: false,
+          borderColor: "#f472b6",
+          backgroundColor: "#f472b6",
+          pointRadius: 6,
+          pointStyle: "triangle",
         },
       ],
     },
@@ -61,12 +71,12 @@ export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
         title: {
           display: true,
           text: "G2 · Rapidez de la bola vs tiempo",
-          color: "#0f172a",
+          color: "#e6ecff",
           font: { size: 13, weight: "bold", family: "Inter, sans-serif" },
         },
         legend: {
           position: "bottom",
-          labels: { color: "#334155", font: { family: "Inter, sans-serif", size: 11 } },
+          labels: { color: "#b6c3e6", font: { family: "Inter, sans-serif", size: 11 } },
         },
         tooltip: {
           callbacks: {
@@ -80,27 +90,37 @@ export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
           type: "linear",
           min: 0,
           max: VENTANA_S,
-          title: { display: true, text: "Tiempo (s)", color: "#475569", font: { size: 11 } },
-          grid: { color: "rgba(0, 0, 0, 0.06)" },
-          ticks: { color: "#64748b", font: { size: 10 } },
+          title: { display: true, text: "Tiempo (s)", color: "#9fb0d8", font: { size: 11 } },
+          grid: { color: "rgba(148, 163, 184, 0.14)" },
+          ticks: { color: "#9fb0d8", font: { size: 10 } },
         },
         y: {
           type: "linear",
           beginAtZero: true,
-          title: { display: true, text: "Rapidez (m/s)", color: "#475569", font: { size: 11 } },
-          grid: { color: "rgba(0, 0, 0, 0.06)" },
-          ticks: { color: "#64748b", font: { size: 10 } },
+          title: { display: true, text: "Rapidez (m/s)", color: "#9fb0d8", font: { size: 11 } },
+          grid: { color: "rgba(148, 163, 184, 0.14)" },
+          ticks: { color: "#9fb0d8", font: { size: 10 } },
         },
       },
     },
   });
 
   return {
-    registrar(tiempo, velocidad, colisiones = []) {
+    registrar(tiempo, velocidad, colisiones = [], intervencion = null) {
       const rapidez = norma(velocidad);
-      curva.agregar(tiempo, rapidez);
-      for (const c of colisiones) choques.agregar(c.instante, rapidez, true);
+      // Cada colisión se dibuja en su instante exacto: la curva salta de |v| antes a |v| después del impacto.
+      for (const c of colisiones) {
+        curva.agregar(c.instante, c.rapidezAntes, true);
+        curva.agregar(c.instante, c.rapidezDespues, true);
+        choques.agregar(c.instante, c.rapidezDespues, true);
+      }
+      if (intervencion) {
+        curva.agregar(tiempo, Number.NaN, true); // corta la línea: la reposición no es una trayectoria
+        intervenciones.agregar(tiempo, rapidez, true);
+      }
+      curva.agregar(tiempo, rapidez, !!intervencion || colisiones.length > 0);
       choques.recortar(tiempo);
+      intervenciones.recortar(tiempo);
 
       const x = grafica.options.scales!.x!;
       x.min = Math.max(0, tiempo - VENTANA_S);
@@ -110,6 +130,7 @@ export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
     reiniciar() {
       curva.limpiar();
       choques.limpiar();
+      intervenciones.limpiar();
       const x = grafica.options.scales!.x!;
       x.min = 0;
       x.max = VENTANA_S;
@@ -122,7 +143,7 @@ export function crearGraficaRapidez(canvas: HTMLCanvasElement): GraficaRapidez {
 }
 
 export interface GraficaEnergia {
-  registrar(tiempo: number, k: number, ug: number, uel: number, em: number): void;
+  registrar(tiempo: number, k: number, ug: number, uel: number, em: number, intervencion?: string | null): void;
   reiniciar(): void;
   destruir(): void;
 }
@@ -132,6 +153,7 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
   const serieUg = new SerieTemporal(VENTANA_S, PASO_MUESTREO_S);
   const serieUel = new SerieTemporal(VENTANA_S, PASO_MUESTREO_S);
   const serieEm = new SerieTemporal(VENTANA_S, PASO_MUESTREO_S);
+  const marcas = new SerieTemporal(VENTANA_S, 0);
 
   const grafica = new Chart(canvas, {
     type: "scatter",
@@ -141,8 +163,8 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
           label: "Cinética (K)",
           data: serieK.datos,
           showLine: true,
-          borderColor: "#1d4ed8",
-          backgroundColor: "#1d4ed8",
+          borderColor: "#60a5fa",
+          backgroundColor: "#60a5fa",
           borderWidth: 2,
           pointRadius: 0,
           tension: 0,
@@ -151,8 +173,8 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
           label: "Potencial Grav. (Ug)",
           data: serieUg.datos,
           showLine: true,
-          borderColor: "#b45309",
-          backgroundColor: "#b45309",
+          borderColor: "#fbbf24",
+          backgroundColor: "#fbbf24",
           borderWidth: 2,
           pointRadius: 0,
           tension: 0,
@@ -161,8 +183,8 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
           label: "Elástica del lanzador (Uel)",
           data: serieUel.datos,
           showLine: true,
-          borderColor: "#7c3aed",
-          backgroundColor: "#7c3aed",
+          borderColor: "#c084fc",
+          backgroundColor: "#c084fc",
           borderWidth: 2,
           pointRadius: 0,
           tension: 0,
@@ -171,11 +193,20 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
           label: "Energía total (E)",
           data: serieEm.datos,
           showLine: true,
-          borderColor: "#15803d",
-          backgroundColor: "#15803d",
+          borderColor: "#4ade80",
+          backgroundColor: "#4ade80",
           borderWidth: 2,
           pointRadius: 0,
           tension: 0,
+        },
+        {
+          label: "Lanzamiento / reposición de bola",
+          data: marcas.datos,
+          showLine: false,
+          borderColor: "#f472b6",
+          backgroundColor: "#f472b6",
+          pointRadius: 6,
+          pointStyle: "triangle",
         },
       ],
     },
@@ -188,12 +219,12 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
         title: {
           display: true,
           text: "G1 · Energías vs tiempo",
-          color: "#0f172a",
+          color: "#e6ecff",
           font: { size: 13, weight: "bold", family: "Inter, sans-serif" },
         },
         legend: {
           position: "bottom",
-          labels: { color: "#334155", font: { family: "Inter, sans-serif", size: 11 } },
+          labels: { color: "#b6c3e6", font: { family: "Inter, sans-serif", size: 11 } },
         },
         tooltip: {
           callbacks: {
@@ -207,27 +238,34 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
           type: "linear",
           min: 0,
           max: VENTANA_S,
-          title: { display: true, text: "Tiempo (s)", color: "#475569", font: { size: 11 } },
-          grid: { color: "rgba(0, 0, 0, 0.06)" },
-          ticks: { color: "#64748b", font: { size: 10 } },
+          title: { display: true, text: "Tiempo (s)", color: "#9fb0d8", font: { size: 11 } },
+          grid: { color: "rgba(148, 163, 184, 0.14)" },
+          ticks: { color: "#9fb0d8", font: { size: 10 } },
         },
         y: {
           type: "linear",
           beginAtZero: true,
-          title: { display: true, text: "Energía (J)", color: "#475569", font: { size: 11 } },
-          grid: { color: "rgba(0, 0, 0, 0.06)" },
-          ticks: { color: "#64748b", font: { size: 10 } },
+          title: { display: true, text: "Energía (J)", color: "#9fb0d8", font: { size: 11 } },
+          grid: { color: "rgba(148, 163, 184, 0.14)" },
+          ticks: { color: "#9fb0d8", font: { size: 10 } },
         },
       },
     },
   });
 
   return {
-    registrar(tiempo, k, ug, uel, em) {
-      serieK.agregar(tiempo, k);
-      serieUg.agregar(tiempo, ug);
-      serieUel.agregar(tiempo, uel);
-      serieEm.agregar(tiempo, em);
+    registrar(tiempo, k, ug, uel, em, intervencion = null) {
+      if (intervencion) {
+        // Corta las líneas y marca el instante: el salto de energía es una intervención, no un error del integrador.
+        for (const s of [serieK, serieUg, serieUel, serieEm]) s.agregar(tiempo, Number.NaN, true);
+        marcas.agregar(tiempo, em, true);
+      }
+      const f = !!intervencion;
+      serieK.agregar(tiempo, k, f);
+      serieUg.agregar(tiempo, ug, f);
+      serieUel.agregar(tiempo, uel, f);
+      serieEm.agregar(tiempo, em, f);
+      marcas.recortar(tiempo);
 
       const x = grafica.options.scales!.x!;
       x.min = Math.max(0, tiempo - VENTANA_S);
@@ -239,6 +277,7 @@ export function crearGraficaEnergia(canvas: HTMLCanvasElement): GraficaEnergia {
       serieUg.limpiar();
       serieUel.limpiar();
       serieEm.limpiar();
+      marcas.limpiar();
       const x = grafica.options.scales!.x!;
       x.min = 0;
       x.max = VENTANA_S;
