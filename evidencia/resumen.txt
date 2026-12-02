@@ -1,0 +1,17 @@
+RESUMEN DE LA EJECUCIÓN HEADLESS — partida con guion determinista
+Pasos: 6300 (dt = 1/240 s, t = 26.2500 s) · fase final: fin
+Lanzamientos: 3 · drenajes: 3 · marcador final: 880 · bolas restantes: 0
+Choques: 72 (bumper 3, pared/rebotador 47, flipper 22)
+Restitución: máx |e medida − e declarada| en choques fijos = 9.99e-16
+
+Balance de energía (J):  E real = E inicial − disipada + flipper ± intervenciones + ε
+  E inicial                  0.005597
+  − disipada (choques)       -2.459375
+  + trabajo del flipper      1.805267
+  ± usuario y reposición     0.654115
+  = E teórica                0.005604
+  E real (K + Ug + Uel)      0.005597
+  ε acumulado                -7.386e-6
+  ε máximo en un paso        2.141e-7
+Veredicto: LA ENERGÍA CIERRA (tolerancia 0.0001 J)
+SHA-256 de partida.csv: 78154f0bbd31e8cae27c27456109df68723557b6f5b679857405694301f7c0f4
