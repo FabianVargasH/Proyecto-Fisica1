@@ -8,6 +8,9 @@ export interface ControlCallbacks {
   onTogglePlay: (reproduciendo: boolean) => void;
   onPaso: () => void;
   onReiniciar: () => void;
+    /** Mientras se arrastra el slider: solo vista previa (animación de inclinación). */
+  onVistaPreviaAngulo: (thetaRad: number) => void;
+  /** Al soltar el slider: aplica el nuevo ángulo a la simulación. */
   onCambioAngulo: (thetaRad: number) => void;
   onCambioEscenario: (escenarioId: string) => void;
   onCambioVelocidad: (multiplicador: number) => void;
@@ -93,8 +96,10 @@ export class PanelControles {
       this.sliderAngulo.addEventListener("input", () => {
         const grados = parseFloat(this.sliderAngulo.value);
         this.actualizarEtiquetaAngulo(grados);
-        const rad = (grados * Math.PI) / 180;
-        this.callbacks.onCambioAngulo(rad);
+        this.callbacks.onVistaPreviaAngulo((grados * Math.PI) / 180);
+      });
+      this.sliderAngulo.addEventListener("change", () => {
+        this.callbacks.onCambioAngulo((parseFloat(this.sliderAngulo.value) * Math.PI) / 180);
       });
     }
 

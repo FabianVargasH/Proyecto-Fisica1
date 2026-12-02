@@ -12,6 +12,9 @@
         <small>Física I (FUN-18) · CENFOTEC</small>
       </div>
       <div class="topbar-actions">
+        <button id="btn-depuracion" class="btn-depuracion" aria-pressed="false" title="Modo depuración: vectores, normales de contacto y balance de energía">
+          DEPURACIÓN <kbd>D</kbd>
+        </button>
         <button id="btn-ayuda" class="btn-ayuda" title="Cómo jugar" aria-label="Cómo jugar">?</button>
         <div id="estado-simulacion" class="status-pill status-paused">Pausado</div>
       </div>
@@ -35,18 +38,57 @@
           </button>
         </div>
 
-        <div class="cabinet">
-          <div class="canvas-wrap">
-            <canvas id="mesa" aria-label="Mesa de pinball"></canvas>
-            <div id="popover" class="popover" hidden>
-              <button id="popover-cerrar" class="popover-cerrar" aria-label="Cerrar">×</button>
-              <strong id="popover-titulo"></strong>
-              <p id="popover-texto"></p>
+        <div class="cabinet-stage">
+          <div id="cabinet" class="cabinet">
+            <div class="canvas-wrap">
+              <canvas id="mesa" aria-label="Mesa de pinball"></canvas>
+              <!-- Modo depuración: balance de energía en vivo sobre la mesa -->
+              <div id="debug-panel" class="debug-panel" hidden>
+                <div class="debug-titulo"><span>DEPURACIÓN · energía (J)</span></div>
+                <div class="debug-barra" title="Reparto de la energía: K (azul), Ug (ámbar), Uel (morado)">
+                  <span id="dbg-bk"></span><span id="dbg-bug"></span><span id="dbg-buel"></span>
+                </div>
+                <div class="debug-grid">
+                  <div><span>E real</span><b id="dbg-e">0</b></div>
+                  <div><span>E inicial</span><b id="dbg-e0">0</b></div>
+                  <div><span>− disipada</span><b id="dbg-disip">0</b></div>
+                  <div><span>+ flipper</span><b id="dbg-flipper">0</b></div>
+                  <div><span>± usuario</span><b id="dbg-interv">0</b></div>
+                  <div><span>ε error</span><b id="dbg-eps">0</b></div>
+                </div>
+                <div id="dbg-estado" class="debug-estado">✔ cierra</div>
+                <b id="dbg-epsmax" hidden></b>
+              </div>
+              <div id="popover" class="popover" hidden>
+                <button id="popover-cerrar" class="popover-cerrar" aria-label="Cerrar">×</button>
+                <strong id="popover-titulo"></strong>
+                <p id="popover-texto"></p>
+              </div>
             </div>
+          </div>
+          <!-- Indicador de inclinación: aparece mientras se mueve el slider -->
+          <div id="tilt-overlay" class="tilt-overlay" aria-hidden="true">
+            <svg viewBox="0 0 120 70" width="120" height="70">
+              <line x1="10" y1="60" x2="112" y2="60" class="rampa-base" />
+              <path id="tilt-arco" d="" class="rampa-arco" />
+              <g id="tilt-rampa" transform="rotate(0 10 60)">
+                <line x1="10" y1="60" x2="112" y2="60" class="rampa-linea" />
+                <circle cx="88" cy="53" r="6" class="rampa-bola" />
+              </g>
+            </svg>
+            <div class="tilt-texto"><small>INCLINACIÓN</small><strong id="tilt-grados">6.5°</strong></div>
           </div>
         </div>
 
         <div id="hud-mensaje" class="hud-mensaje"></div>
+        <div id="debug-leyenda" class="debug-leyenda" hidden>
+          <span style="color:#a3e635">v velocidad</span>
+          <span style="color:#c084fc">a aceleración</span>
+          <span style="color:#fde047">n normal del choque</span>
+          <span style="color:#f87171">v⁻ antes</span>
+          <span style="color:#22d3ee">v⁺ después</span>
+          <span style="color:#fb923c">punta del flipper</span>
+        </div>
 
         <div id="mandos" class="mandos">
           <button id="mando-izq" class="mando mando-flipper" aria-label="Flipper izquierdo">
@@ -59,11 +101,11 @@
             <span class="mando-tecla">→</span><small>Flipper der.</small>
           </button>
         </div>
-        <p id="hint-lab" class="hint-lab" hidden>Laboratorio: haz clic en la mesa para colocar la bola en cualquier punto.</p>
+        <p id="hint-lab" class="hint-lab" hidden>Laboratorio: haz clic en la mesa para colocar la bola. «Reiniciar» la vuelve a poner en ese punto.</p>
       </section>
 
-      <!-- Panel de control y física -->
-      <aside class="sidebar">
+      <!-- Controles y telemetría -->
+      <aside class="col-control">
         <section class="card">
           <h3>Controles</h3>
           <div class="button-row">
@@ -108,9 +150,9 @@
               <label for="select-escenario">Escenario:</label>
               <select id="select-escenario">
                 <option value="partida" selected>Partida de pinball</option>
-                <option value="headless">Laboratorio 1: Validación (piso 0.70 m)</option>
-                <option value="laboratorio">Laboratorio 2: Mesa con bumpers</option>
-                <option value="caida_libre">Laboratorio 3: Caída libre</option>
+                <option value="headless">Lab 1: Validación (piso 0.70 m)</option>
+                <option value="laboratorio">Lab 2: Mesa con bumpers</option>
+                <option value="caida_libre">Lab 3: Caída libre</option>
               </select>
             </div>
             <div class="form-group flex-1">
@@ -148,18 +190,14 @@
               <tr>
                 <th>Tiempo (t):</th>
                 <td id="telemetria-tiempo">0.000 s</td>
-                <th>Inclinación (θ):</th>
-                <td id="telemetria-angulo">6.5° (0.113 rad)</td>
+                <th>Rapidez |v|:</th>
+                <td id="telemetria-rapidez">0.000 m/s</td>
               </tr>
               <tr>
-                <th>Rapidez (|v|):</th>
-                <td id="telemetria-rapidez">0.000 m/s</td>
                 <th>Aceleración (a):</th>
                 <td id="telemetria-aceleracion">1.11 m/s²</td>
-              </tr>
-              <tr>
                 <th>Posición (x, y):</th>
-                <td id="telemetria-posicion" colspan="3">(0.28, 0.10) m</td>
+                <td id="telemetria-posicion">(0.28, 0.10) m</td>
               </tr>
               <tr>
                 <th>Cinética (K):</th>
@@ -168,30 +206,28 @@
                 <td id="telemetria-ug">0.0844 J</td>
               </tr>
               <tr>
-                <th>Mecánica (Em):</th>
+                <th>Mecánica (E):</th>
                 <td id="telemetria-em">0.0844 J</td>
                 <th>Colisiones:</th>
                 <td id="telemetria-colisiones">0</td>
               </tr>
               <tr>
-                <th>E. disipada (Σ ΔE):</th>
+                <th>E. disipada:</th>
                 <td id="telemetria-disipada">0.0000 J</td>
-                <th>E. aportada (flipper):</th>
+                <th>E. del flipper:</th>
                 <td id="telemetria-trabajo">0.0000 J</td>
               </tr>
             </tbody>
           </table>
         </section>
-
-        <section class="card charts-card">
-          <div class="chart-container">
-            <canvas id="grafica-rapidez"></canvas>
-          </div>
-          <div class="chart-container">
-            <canvas id="grafica-energia"></canvas>
-          </div>
-        </section>
       </aside>
+
+      <!-- Gráficas -->
+      <section class="col-graficas">
+        <div class="card chart-card"><div class="chart-container"><canvas id="grafica-energia"></canvas></div></div>
+        <div class="card chart-card"><div class="chart-container"><canvas id="grafica-rapidez"></canvas></div></div>
+        <div class="card chart-card"><div class="chart-container"><canvas id="grafica-disipacion"></canvas></div></div>
+      </section>
     </main>
 
     <!-- Cómo jugar -->
@@ -202,6 +238,7 @@
           <li><kbd>ESPACIO</kbd><span>Mantén para comprimir el lanzador y suelta para lanzar la bola. Más compresión, más velocidad.</span></li>
           <li><kbd>←</kbd><kbd>→</kbd><span>Flippers izquierdo y derecho. Golpea la bola cerca de la punta para lanzarla más fuerte.</span></li>
           <li><kbd>●</kbd><span>Los bumpers dan 100 puntos. Toca los 3 para activar el BONUS: puntos ×2 durante 10 s.</span></li>
+          <li><kbd>D</kbd><span>Modo depuración: dibuja la velocidad, la aceleración, la normal de cada choque y el balance de energía en vivo.</span></li>
           <li><kbd>?</kbd><span>Haz clic en cualquier elemento de la mesa o del marcador para ver qué hace y qué física aplica.</span></li>
         </ul>
         <p class="ayuda-nota">Tienes 3 bolas. También puedes usar los botones en pantalla bajo la mesa.</p>

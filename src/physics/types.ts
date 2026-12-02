@@ -69,10 +69,15 @@ export interface EventoColision {
   instante: number; // s, tiempo simulado en que ocurre el impacto
   tipo: "circular" | "plano" | "flipper";
   indice: number; // posición del obstáculo en su lista
+  punto: Vec2; // m, punto de contacto sobre la superficie
+  normal: Vec2; // normal unitaria de contacto, de la superficie hacia la bola
+  velocidadAntes: Vec2; // m/s, justo antes del impacto
+  velocidadDespues: Vec2; // m/s, justo después del impacto
   rapidezAntes: number; // m/s, |v| justo antes del impacto
   rapidezDespues: number; // m/s, |v| justo después del impacto
   energiaDisipada: number; // J, ½·m·(1 − e²)·vn² con vn medida respecto de la superficie (siempre >= 0)
   trabajoFlipper: number; // J, energía que la superficie móvil entrega a la bola (0 en obstáculos fijos)
+  
 }
 
 /** Resultado de avanzar la simulación un paso. */

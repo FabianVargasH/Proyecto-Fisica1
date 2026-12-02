@@ -22,6 +22,10 @@ import {
   energiaPotencialGravitatoria,
   gravedadEfectiva,
   norma,
+  crearBalance,
+  energiaTeorica,
+  registrarPaso,
+  registrarReposicion,
 } from "../physics/index";
 import type {
   EntradasUsuario,
@@ -30,8 +34,9 @@ import type {
   EventoColision,
   ObstaculoCircular,
   ObstaculoPlano,
+  BalanceEnergia,
 } from "../physics/index";
-import { crearGraficaEnergia, crearGraficaRapidez } from "./charts";
+import { crearGraficaDisipacion, crearGraficaEnergia, crearGraficaRapidez } from "./charts";
 import { PanelControles } from "./controls";
 import { INFO, elementoEn } from "./info";
 import type { ClaveInfo } from "./info";
@@ -103,6 +108,9 @@ const teclas = { izquierda: false, derecha: false, espacio: false };
 let compresionUsuario = 0;
 const RITMO_COMPRESION = 0.04; // m/s
 let totalTrabajoFlipperSesion = 0;
+/** Último punto donde el usuario colocó la bola en un laboratorio; «Reiniciar» la devuelve ahí. */
+let posicionUsuario: { x: number; y: number } | null = null;
+let depuracion = false;
 let velocidadSimulacion = 1.0;
 let reproduciendo = false;
 let acumuladorTiempo = 0;
@@ -123,6 +131,7 @@ interface RegistroCSV {
   e: number;
   colisiones: number;
   disipada: number;
+  residuo: number; // J, ε del balance de energía en el paso
   aportada: number; // J que el flipper entrega a la bola en el paso
   intervencion: string; // "", "lanzamiento", "drenaje" o "reposicion_manual"
 }
@@ -138,7 +147,7 @@ function inicializarEstado(escenarioId = "partida", inclinacion = theta): Estado
   const conf = crearEscenario(escenarioId);
   return {
     bola: {
-      posicion: { ...conf.posicionInicial },
+      posicion: { ...(posicionUsuario ?? conf.posicionInicial) },
       velocidad: { x: 0, y: 0 },
       radio: RADIO_BOLA,
       masa: MASA_BOLA,
@@ -163,11 +172,18 @@ function inicializarEstado(escenarioId = "partida", inclinacion = theta): Estado
 }
 
 let estado: EstadoGlobal = inicializarEstado(escenarioActualId);
+// Energía total K + Ug + Uel de un estado (J)
+function energiaTotal(e: EstadoGlobal): number {
+  const uel = energiaElastica(e.lanzador.constanteElastica, e.lanzador.compresion);
+  return energiaMecanica(e.bola, e.mesa.gravedad, e.mesa.inclinacion, LARGO_MESA, uel);
+}
+let balance: BalanceEnergia = crearBalance(energiaTotal(estado));
 
 // Elementos DOM del HUD de telemetría
 const canvasMesa = document.getElementById("mesa") as HTMLCanvasElement;
 const canvasRapidez = document.getElementById("grafica-rapidez") as HTMLCanvasElement;
 const canvasEnergia = document.getElementById("grafica-energia") as HTMLCanvasElement;
+const canvasDisipacion = document.getElementById("grafica-disipacion") as HTMLCanvasElement;
 
 const elTiempo = document.getElementById("telemetria-tiempo");
 const elRapidez = document.getElementById("telemetria-rapidez");
@@ -192,11 +208,15 @@ const elPopover = document.getElementById("popover");
 const elPopoverTitulo = document.getElementById("popover-titulo");
 const elPopoverTexto = document.getElementById("popover-texto");
 const elModal = document.getElementById("modal-ayuda");
+const elGame = document.getElementById("game");
+const elDebugPanel = document.getElementById("debug-panel");
+const elBtnDepuracion = document.getElementById("btn-depuracion");
 
 // Inicializar renderer y gráficas
 const renderer = new MesaRenderer(canvasMesa);
 const graficaRapidez = crearGraficaRapidez(canvasRapidez);
 const graficaEnergia = crearGraficaEnergia(canvasEnergia);
+const graficaDisipacion = crearGraficaDisipacion(canvasDisipacion);
 
 // Dibuja la mesa con la información de la partida ya aplicada (también en el primer cuadro y en pausa)
 function dibujar(eventos: readonly EventoColision[] = []): void {
@@ -205,7 +225,7 @@ function dibujar(eventos: readonly EventoColision[] = []): void {
 }
 
 // Registro en historial CSV
-function registrarPuntoCSV(colisiones: number, disipada: number, aportada = 0, intervencion = ""): void {
+function registrarPuntoCSV(colisiones: number, disipada: number, aportada = 0, intervencion = "", residuo = 0): void {
   const k = energiaCinetica(estado.bola);
   const ug = energiaPotencialGravitatoria(estado.bola, estado.mesa.gravedad, estado.mesa.inclinacion, LARGO_MESA);
   const uel = energiaElastica(estado.lanzador.constanteElastica, estado.lanzador.compresion);
@@ -221,6 +241,7 @@ function registrarPuntoCSV(colisiones: number, disipada: number, aportada = 0, i
     e: k + ug + uel,
     colisiones,
     disipada,
+    residuo,
     aportada,
     intervencion,
   });
@@ -248,6 +269,8 @@ function actualizarTelemetria(): void {
   if (elDisipada) elDisipada.textContent = `${totalEnergiaDisipadaSesion.toFixed(4)} J`;
   if (elTrabajo) elTrabajo.textContent = `${totalTrabajoFlipperSesion.toFixed(4)} J`;
   actualizarHUD();
+  actualizarDepuracion();
+  
 
   if (elEstadoSim) {
     elEstadoSim.textContent = reproduciendo ? "Simulando (en ejecución)" : "Pausado (en reposo)";
@@ -290,6 +313,80 @@ function actualizarHUD(): void {
     }
   }
 }
+// Modo depuración: balance de energía en vivo
+const fmtJ = (v: number): string => `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(4)}`;
+const fmtSigno = (v: number): string => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(4)}`;
+
+function actualizarDepuracion(): void {
+  if (!depuracion) return;
+  const k = energiaCinetica(estado.bola);
+  const ug = energiaPotencialGravitatoria(estado.bola, estado.mesa.gravedad, estado.mesa.inclinacion, LARGO_MESA);
+  const uel = energiaElastica(estado.lanzador.constanteElastica, estado.lanzador.compresion);
+  const total = k + ug + uel;
+  const eps = total - energiaTeorica(balance);
+  const poner = (id: string, texto: string) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = texto;
+  };
+  poner("dbg-e", fmtJ(total));
+  poner("dbg-e0", fmtJ(balance.inicial));
+  poner("dbg-disip", fmtSigno(-balance.disipada));
+  poner("dbg-flipper", fmtSigno(balance.flipper));
+  poner("dbg-interv", fmtSigno(balance.intervenciones));
+  poner("dbg-eps", eps.toExponential(1));
+  const reparto = total > 0 ? [k, ug, uel].map((v) => `${Math.max(0, (v / total) * 100).toFixed(1)}%`) : ["0%", "0%", "0%"];
+  ["dbg-bk", "dbg-bug", "dbg-buel"].forEach((id, i) => {
+    const el = document.getElementById(id);
+    if (el) el.style.width = reparto[i];
+  });
+  const estadoEl = document.getElementById("dbg-estado");
+  if (estadoEl) {
+    const cierra = Math.abs(eps) < 1e-4 && balance.residuoMaximo < 1e-4;
+    estadoEl.textContent = `${cierra ? "✔ cierra" : "⚠ no cierra"} · máx/paso ${balance.residuoMaximo.toExponential(1)}`;
+    estadoEl.title = "El balance cierra si |ε| y el máximo por paso son menores que 0.1 mJ";
+    estadoEl.className = cierra ? "debug-estado" : "debug-estado alerta";
+  }
+}
+
+function alternarDepuracion(): void {
+  depuracion = !depuracion;
+  renderer.setDepuracion(depuracion);
+  if (elDebugPanel) elDebugPanel.hidden = !depuracion;
+  const leyenda = document.getElementById("debug-leyenda");
+  if (leyenda) leyenda.hidden = !depuracion;
+  elBtnDepuracion?.classList.toggle("activo", depuracion);
+  elBtnDepuracion?.setAttribute("aria-pressed", String(depuracion));
+  actualizarDepuracion();
+  dibujar();
+}
+elBtnDepuracion?.addEventListener("click", alternarDepuracion);
+window.addEventListener("keydown", (evt) => {
+  if (evt.code === "KeyD" && !evt.repeat && !evt.ctrlKey && !evt.metaKey && !evt.altKey) alternarDepuracion();
+});
+
+
+// Animación visual de la inclinación: la mesa se inclina mientras se mueve el slider y se muestra el ángulo
+const elCabinet = document.getElementById("cabinet");
+const elTilt = document.getElementById("tilt-overlay");
+const elTiltGrados = document.getElementById("tilt-grados");
+const elTiltRampa = document.getElementById("tilt-rampa");
+const elTiltArco = document.getElementById("tilt-arco");
+let temporizadorTilt: number | undefined;
+
+function mostrarInclinacion(rad: number): void {
+  const grados = (rad * 180) / Math.PI;
+  elCabinet?.style.setProperty("--tilt", `${grados.toFixed(2)}deg`);
+  elCabinet?.classList.add("inclinando");
+  elTilt?.classList.add("visible");
+  if (elTiltGrados) elTiltGrados.textContent = `${grados.toFixed(1)}°`;
+  elTiltRampa?.setAttribute("transform", `rotate(${(-grados).toFixed(2)} 10 60)`);
+  elTiltArco?.setAttribute("d", `M 50 60 A 40 40 0 0 0 ${(10 + 40 * Math.cos(rad)).toFixed(2)} ${(60 - 40 * Math.sin(rad)).toFixed(2)}`);
+  window.clearTimeout(temporizadorTilt);
+  temporizadorTilt = window.setTimeout(() => {
+    elCabinet?.classList.remove("inclinando");
+    elTilt?.classList.remove("visible");
+  }, 1000);
+}
 
 /**
  * Modifica el ángulo de inclinación θ de la mesa (en radianes), actualizando los controles
@@ -320,13 +417,19 @@ const panelControles: PanelControles = new PanelControles({
     actualizarTelemetria();
   },
   onReiniciar: () => {
+    // Pausa y deja la bola lista: en un laboratorio vuelve al punto donde el usuario la colocó.
+    panelControles.pausar();
     reiniciarSimulacion();
+  },
+  onVistaPreviaAngulo: (thetaRad) => {
+    mostrarInclinacion(thetaRad);
   },
   onCambioAngulo: (thetaRad) => {
     setTheta(thetaRad);
   },
   onCambioEscenario: (escenarioId) => {
     escenarioActualId = escenarioId;
+    posicionUsuario = null; // cada escenario empieza en su propio punto de partida
     reiniciarSimulacion();
   },
   onCambioVelocidad: (mult) => {
@@ -368,7 +471,7 @@ window.addEventListener("blur", () => {
 
 // Ventana emergente con la explicación de un elemento del juego
 function mostrarInfo(clave: ClaveInfo, x: number, y: number): void {
-  if (!elPopover || !elPopoverTitulo || !elPopoverTexto) return;
+  if (!elPopover || !elPopoverTitulo || !elPopoverTexto || !elGame) return;
   elPopoverTitulo.textContent = INFO[clave].titulo;
   elPopoverTexto.textContent = INFO[clave].texto;
   elPopover.hidden = false;
@@ -395,7 +498,7 @@ document.querySelectorAll<HTMLElement>("[data-info]").forEach((el) => {
     evt.stopPropagation();
     const r = el.getBoundingClientRect();
     const mesa = canvasMesa.getBoundingClientRect();
-    mostrarInfo(el.dataset.info as ClaveInfo, r.left + r.width / 2, Math.max(mesa.top + 10, r.bottom - 14));
+    mostrarInfo(el.dataset.info as ClaveInfo, r.left + r.width / 2 - 0, Math.max(mesa.top + 10, r.bottom - 14));
   });
 });
 
@@ -410,7 +513,10 @@ canvasMesa.addEventListener("pointerdown", (evt) => {
     else cerrarInfo();
     return;
   }
+  posicionUsuario = { ...pos };
+  const emAntesClic = energiaTotal(estado);
   estado = { ...estado, bola: { ...estado.bola, posicion: pos, velocidad: { x: 0, y: 0 } } };
+  balance = registrarReposicion(balance, emAntesClic, energiaTotal(estado));
   renderer.limpiarRastro();
   graficaRapidez.registrar(estado.tiempo, estado.bola.velocidad, [], "reposicion");
   const k = energiaCinetica(estado.bola);
@@ -469,10 +575,12 @@ function reiniciarSimulacion(): void {
   compresionUsuario = 0;
   acumuladorTiempo = 0;
   historialCSV.length = 0;
+  balance = crearBalance(energiaTotal(estado));
   registrarPuntoCSV(0, 0);
 
   graficaRapidez.reiniciar();
   graficaEnergia.reiniciar();
+  graficaDisipacion.reiniciar();
   renderer.limpiarRastro();
   dibujar();
   actualizarTelemetria();
@@ -496,6 +604,8 @@ function entradasActuales(dt: number): EntradasUsuario {
 // Ejecución de un paso determinista del motor de física
 function ejecutarPaso(deltaT: number): void {
   const entradas = entradasActuales(deltaT);
+  const emAntes = energiaTotal(estado);
+  const uelAntes = energiaElastica(estado.lanzador.constanteElastica, estado.lanzador.compresion);
   let eventos: readonly EventoColision[];
   let aportada = 0;
   let intervencion: string | null = null;
@@ -529,9 +639,23 @@ function ejecutarPaso(deltaT: number): void {
   const uel = energiaElastica(estado.lanzador.constanteElastica, estado.lanzador.compresion);
   const em = energiaMecanica(estado.bola, estado.mesa.gravedad, estado.mesa.inclinacion, LARGO_MESA, uel);
   graficaEnergia.registrar(estado.tiempo, k, ug, uel, em, intervencion);
+  graficaDisipacion.registrar(estado.tiempo, eventos);
+
+  // Balance de energía: cada julio queda explicado (choques, flipper, usuario/reposición) o es residuo ε
+  const tipoPaso =
+    intervencion === "drenaje" ? "reposicion" : modo === "partida" && faseAntes === "espera" && intervencion !== "lanzamiento" ? "usuario" : "normal";
+  const paso = registrarPaso(balance, {
+    energiaAntes: emAntes,
+    energiaDespues: em,
+    disipada: disipadaPaso,
+    aportada,
+    tipo: tipoPaso,
+    deltaElastica: uel - uelAntes,
+  });
+  balance = paso.balance;
 
   // Registrar en buffer CSV
-  registrarPuntoCSV(eventos.length, disipadaPaso, aportada, intervencion ?? "");
+  registrarPuntoCSV(eventos.length, disipadaPaso, aportada, intervencion ?? "", paso.residuoPaso);
 
   // Renderizar escena
   dibujar(eventos);
@@ -570,8 +694,7 @@ function bucleAnimacion(tiempoActual: number): void {
 // Exportación CSV
 function exportarTelemetriaCSV(): void {
   if (historialCSV.length === 0) return;
-  const encabezado = "t_s,x_m,y_m,vx_m_s,vy_m_s,K_J,Ug_J,Uel_J,E_J,colisiones,E_disipada_J,E_aportada_flipper_J,intervencion";
-  const lineas = [encabezado];
+const encabezado = "t_s,x_m,y_m,vx_m_s,vy_m_s,K_J,Ug_J,Uel_J,E_J,colisiones,E_disipada_J,E_aportada_flipper_J,intervencion,balance_residuo_J";  const lineas = [encabezado];
 
   for (const r of historialCSV) {
     lineas.push(
@@ -589,7 +712,10 @@ function exportarTelemetriaCSV(): void {
         r.disipada.toFixed(6),
         r.aportada.toFixed(6),
         r.intervencion,
+        r.intervencion,
+        r.residuo.toExponential(3),
       ].join(","),
+
     );
   }
 
