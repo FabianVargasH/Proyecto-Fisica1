@@ -198,3 +198,28 @@ describe("contacto en reposo sobre planos inclinados", () => {
     }
   });
 });
+
+describe("lanzamiento débil", () => {
+  it("si la bola no sale del carril y vuelve a caer, se puede lanzar de nuevo", () => {
+    let j = lanzar(0.012);
+    expect(j.fase).toBe("juego");
+    for (let i = 0; i < 240 * 8 && j.fase === "juego"; i++) j = avanzarJuego(j, DT, LIBRE).estado;
+    expect(j.fase).toBe("espera");
+    expect(j.fisica.vidas).toBe(3);
+    j = avanzarJuego(j, DT, con(0.05)).estado;
+    const r = avanzarJuego(j, DT, LIBRE);
+    expect(r.intervencion).toBe("lanzamiento");
+    expect(r.estado.fisica.bola.velocidad.y).toBeLessThan(-3);
+  });
+
+  it("tras perder una bola se puede lanzar la siguiente y queda una vida menos", () => {
+    let j = lanzar(0.05);
+    for (let i = 0; i < 240 * 30 && j.fisica.vidas === 3; i++) j = avanzarJuego(j, DT, LIBRE).estado;
+    expect(j.fisica.vidas).toBe(2);
+    expect(j.fase).toBe("espera");
+    j = avanzarJuego(j, DT, con(0.04)).estado;
+    const r = avanzarJuego(j, DT, LIBRE);
+    expect(r.intervencion).toBe("lanzamiento");
+    expect(r.estado.fase).toBe("juego");
+  });
+});

@@ -1,6 +1,9 @@
-import { BONUS_DURACION, BONUS_MULTIPLICADOR, BONUS_PUNTOS } from "./constants";
+import {
+  BONUS_DURACION, BONUS_MULTIPLICADOR, BONUS_PUNTOS,
+} from "./constants";
 import { velocidadLanzamiento } from "./launcher";
 import { crearEstadoJuego, POSICION_CARRIL, PUNTOS_CIRCULARES, PUNTOS_PLANOS, X_CARRIL, Y_DRENAJE } from "./mesa";
+import { norma } from "./vec2";
 import type { EntradasUsuario, EstadoGlobal, EventoColision } from "./types";
 import { avanzarSimulacion } from "./world";
 
@@ -38,11 +41,18 @@ export function hayDrenaje(estado: EstadoGlobal): boolean {
   return estado.bola.posicion.y > Y_DRENAJE && estado.bola.posicion.x < X_CARRIL;
 }
 
+/** true si la bola está en el carril del lanzador, apoyada y prácticamente quieta (se puede lanzar otra vez). */
+export function enCarrilEnReposo(estado: EstadoGlobal): boolean {
+  const { posicion, velocidad } = estado.bola;
+  return posicion.x > X_CARRIL && posicion.y > POSICION_CARRIL.y - 0.02 && norma(velocidad) < 0.05;
+}
+
 /**
  * Avanza la partida un paso: física, puntuación, bonificación, lanzamiento y drenaje.
  * Lanzador: mientras `compresionLanzador` > 0 la bola espera en el carril; al soltar (0) sale con
  * v0 = x·√(k/m) (½kx² = ½mv0²). Bonificación: tocar los bumpers una vez cada uno otorga BONUS_PUNTOS
- * y activa BONUS_DURACION s con puntos × BONUS_MULTIPLICADOR. Función pura.
+ * y activa BONUS_DURACION s con puntos × BONUS_MULTIPLICADOR. Si la bola vuelve al carril en reposo
+ * (lanzamiento débil) la fase regresa a "espera". Función pura.
  */
 export function avanzarJuego(juego: EstadoJuego, dt: number, entradas: EntradasUsuario): ResultadoJuego {
   if (juego.fase === "fin") {
@@ -94,6 +104,9 @@ export function avanzarJuego(juego: EstadoJuego, dt: number, entradas: EntradasU
     puntos += BONUS_PUNTOS;
   }
   fisica = { ...fisica, marcador: fisica.marcador + puntos };
+
+  // Lanzamiento débil: la bola no salió del carril y volvió a caer; se puede lanzar otra vez sin perder la bola.
+  if (fase === "juego" && enCarrilEnReposo(fisica)) fase = "espera";
 
   if (fase === "juego" && hayDrenaje(fisica)) {
     const vidas = fisica.vidas - 1;

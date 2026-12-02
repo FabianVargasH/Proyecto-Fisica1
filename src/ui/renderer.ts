@@ -37,7 +37,18 @@ const COLOR = {
   vector: "#a3e635",
 };
 
+/** Contacto reciente que el modo depuración dibuja y desvanece. */
+interface MarcaContacto {
+  punto: Vec2;
+  normal: Vec2;
+  vAntes: Vec2;
+  vDespues: Vec2;
+  vida: number; // 1 → 0
+}
+
 export class MesaRenderer {
+  private depuracion = false;
+  private marcas: MarcaContacto[] = [];
   private juego: InfoJuego = { partida: false, bonus: false, tocados: [] };
   private destellos: number[] = [];
   private ctx: CanvasRenderingContext2D;
@@ -62,6 +73,11 @@ export class MesaRenderer {
 
   setJuego(info: InfoJuego): void {
     this.juego = info;
+  }
+
+  setDepuracion(activa: boolean): void {
+    this.depuracion = activa;
+    if (!activa) this.marcas = [];
   }
 
   setOpciones(opcionesParciales: Partial<RendererOptions>): void {
@@ -92,6 +108,7 @@ export class MesaRenderer {
     this.rastro = [];
     this.efectosImpacto = [];
     this.destellos = [];
+    this.marcas = [];
   }
 
   agregarImpacto(posicionMesa: Vec2): void {
@@ -127,6 +144,9 @@ export class MesaRenderer {
     for (const e of eventos) {
       this.agregarImpacto(estado.bola.posicion);
       if (e.tipo === "circular") this.destellos[e.indice] = 1;
+      if (this.depuracion) {
+        this.marcas.push({ punto: e.punto, normal: e.normal, vAntes: e.velocidadAntes, vDespues: e.velocidadDespues, vida: 1 });
+      }
     }
 
     if (this.opciones.mostrarRastro) {
@@ -151,7 +171,8 @@ export class MesaRenderer {
     if (this.opciones.mostrarRastro && this.rastro.length > 1) this.dibujarRastro();
     this.dibujarEfectosImpacto();
     this.dibujarBola(estado);
-    if (this.opciones.mostrarVectores) this.dibujarVectorVelocidad(estado);
+    if (this.opciones.mostrarVectores && !this.depuracion) this.dibujarVectorVelocidad(estado);
+    if (this.depuracion) this.dibujarDepuracion(estado, dpr);
     this.dibujarMarcoMesa(estado, dpr);
 
     ctx.restore();
@@ -411,6 +432,110 @@ export class MesaRenderer {
       ctx.lineTo(bx + vxPx - t * Math.cos(a + Math.PI / 6), by + vyPx - t * Math.sin(a + Math.PI / 6));
       ctx.closePath();
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private flecha(x1: number, y1: number, x2: number, y2: number, color: string, ancho: number): void {
+    const ctx = this.ctx;
+    const largo = Math.hypot(x2 - x1, y2 - y1);
+    if (largo < 1) return;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = ancho;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    if (largo > 7) {
+      const a = Math.atan2(y2 - y1, x2 - x1);
+      const t = 7;
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - t * Math.cos(a - Math.PI / 6), y2 - t * Math.sin(a - Math.PI / 6));
+      ctx.lineTo(x2 - t * Math.cos(a + Math.PI / 6), y2 - t * Math.sin(a + Math.PI / 6));
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  private etiqueta(texto: string, x: number, y: number, color: string, dpr: number): void {
+    const ctx = this.ctx;
+    ctx.font = `600 ${Math.round(10 * dpr)}px monospace`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    // La etiqueta se desplaza para no salirse de la mesa
+    const ancho = ctx.measureText(texto).width;
+    const px = Math.max(3, Math.min(ANCHO_MESA * this.escala - ancho - 3, x));
+    const py = Math.max(8, Math.min(LARGO_MESA * this.escala - 8, y));
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(2, 4, 12, 0.85)";
+    ctx.strokeText(texto, px, py);
+    ctx.fillStyle = color;
+    ctx.fillText(texto, px, py);
+  }
+
+  /**
+   * Modo depuración: evidencia de que la física es real y no un guion.
+   * - Velocidad de la bola (verde lima) y aceleración a = g·sen θ (violeta), con su valor.
+   * - Velocidad de la punta de cada flipper en movimiento (vc = ω·L, naranja).
+   * - En cada colisión: normal de contacto n (amarillo), velocidad de entrada v⁻ (rojo) y de salida v⁺ (cian),
+   *   que se desvanecen en ~1.5 s.
+   */
+  private dibujarDepuracion(estado: EstadoGlobal, dpr: number): void {
+    const ctx = this.ctx;
+    const e = this.escala;
+    ctx.save();
+
+    // Marcas de contacto
+    for (let i = this.marcas.length - 1; i >= 0; i--) {
+      const m = this.marcas[i];
+      ctx.globalAlpha = Math.max(0, m.vida);
+      const px = m.punto.x * e;
+      const py = m.punto.y * e;
+      // superficie (perpendicular a la normal)
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.7)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px - m.normal.y * 0.03 * e, py + m.normal.x * 0.03 * e);
+      ctx.lineTo(px + m.normal.y * 0.03 * e, py - m.normal.x * 0.03 * e);
+      ctx.stroke();
+      // normal n
+      this.flecha(px, py, px + m.normal.x * 0.05 * e, py + m.normal.y * 0.05 * e, "#fde047", 2.2);
+      this.etiqueta("n", px + m.normal.x * 0.058 * e, py + m.normal.y * 0.058 * e, "#fde047", dpr);
+      // v⁻ llega al punto; v⁺ sale del punto
+      const k = 20;
+      this.flecha(px - m.vAntes.x * k, py - m.vAntes.y * k, px, py, "#f87171", 2);
+      this.flecha(px, py, px + m.vDespues.x * k, py + m.vDespues.y * k, "#22d3ee", 2);
+      this.etiqueta(`v⁻ ${norma(m.vAntes).toFixed(2)}`, px - m.vAntes.x * k, py - m.vAntes.y * k - 8, "#f87171", dpr);
+      this.etiqueta(`v⁺ ${norma(m.vDespues).toFixed(2)}`, px + m.vDespues.x * k + 4, py + m.vDespues.y * k, "#22d3ee", dpr);
+      m.vida -= 0.012;
+      if (m.vida <= 0) this.marcas.splice(i, 1);
+    }
+    ctx.globalAlpha = 1;
+
+    // Velocidad y aceleración de la bola
+    const b = estado.bola;
+    const bx = b.posicion.x * e;
+    const by = b.posicion.y * e;
+    const rap = norma(b.velocidad);
+    if (rap > 0.02) {
+      this.flecha(bx, by, bx + b.velocidad.x * 25, by + b.velocidad.y * 25, "#a3e635", 2);
+      this.etiqueta(`v = ${rap.toFixed(2)} m/s`, bx + b.velocidad.x * 25 + 6, by + b.velocidad.y * 25, "#a3e635", dpr);
+    }
+    const a = estado.mesa.gravedad * Math.sin(estado.mesa.inclinacion);
+    this.flecha(bx, by, bx, by + a * 45, "#c084fc", 2);
+    this.etiqueta(`a = ${a.toFixed(2)} m/s²`, bx + 8, by + a * 45 + 8, "#c084fc", dpr);
+
+    // Velocidad de la punta de los flippers en movimiento
+    for (const f of estado.flippers) {
+      if (f.velocidadAngular === 0) continue;
+      const { p2 } = segmentoFlipper(f);
+      const vx = -Math.sin(f.angulo) * f.velocidadAngular * f.longitud;
+      const vy = Math.cos(f.angulo) * f.velocidadAngular * f.longitud;
+      this.flecha(p2.x * e, p2.y * e, p2.x * e + vx * 14, p2.y * e + vy * 14, "#fb923c", 2);
+      this.etiqueta(`${Math.abs(f.velocidadAngular).toFixed(0)} rad/s`, p2.x * e + vx * 14 + 5, p2.y * e + vy * 14, "#fb923c", dpr);
     }
     ctx.restore();
   }

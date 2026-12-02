@@ -11,3 +11,5 @@ export * from "./world";
 export * from "./flipper";
 export * from "./mesa";
 export * from "./juego";
+export * from "./balance";
+export * from "./auditoria";

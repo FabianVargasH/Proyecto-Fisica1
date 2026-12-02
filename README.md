@@ -1,191 +1,269 @@
-# Simulación de Física I — Sistema Dinámico de Mesa Inclinada y Pinball
+# Pinball — Simulación de Física I con motor físico propio
 
-Simulador interactivo web basado en un motor de física propio (determinista y desacoplado) desarrollado en TypeScript para el curso **Física I (FUN-18)** de la **Universidad CENFOTEC**.
+Juego de pinball para navegador cuya física está escrita desde cero en TypeScript (sin motores de terceros), para el curso **Física I (FUN-18)** de la **Universidad CENFOTEC**. El problema que resuelve es el del anexo del Proyecto 6: un pinball solo es divertido si la bola se comporta como una bola de acero real, y ese realismo no se puede guionizar; se consigue simulando la física de verdad. El modo depuración (tecla `D`) muestra sobre la mesa que cada rebote, cada impacto de flipper y cada julio de energía salen del modelo y no de un guion.
 
-**Integrantes:**
-* Danny Jhoel Arias Jiménez
-* Fabiola María Román Barrantes
-* Luis Ángel Sánchez Badilla
-* Fabián Vargas Hidalgo
+**Integrantes:** Danny Jhoel Arias Jiménez · Fabiola María Román Barrantes · Luis Ángel Sánchez Badilla · Fabián Vargas Hidalgo
 
 ---
 
-## Comandos del Proyecto
+## Comandos
 
-| Acción | Comando | Descripción |
+| Acción | Comando | Qué hace |
 | :--- | :--- | :--- |
-| **Instalar dependencias** | `npm install` | Instala TypeScript, Vite, Vitest y dependencias de graficación. |
-| **Correr pruebas** | `npm test` | Ejecuta la suite de pruebas unitarias y de validación analítica (55 pruebas). |
-| **Simulación headless** | `npm run headless` | Ejecuta el escenario determinista sin DOM y genera `output/simulacion.csv`. |
-| **Servidor de desarrollo** | `npm run dev` | Inicia el servidor local interactivo de Vite en `http://localhost:5173/`. |
-| **Verificación estricta de tipos** | `npm run typecheck` | Ejecuta `tsc` para la UI y `tsconfig.physics.json` (verifica que física no use DOM). |
-| **Construcción de producción** | `npm run build` | Compila los paquetes optimizados en `dist/` para despliegue (ej. Vercel). |
+| Instalar dependencias | `npm install` | Instala TypeScript, Vite, Vitest, tsx y Chart.js. |
+| Correr las pruebas | `npm test` | 108 pruebas en 15 archivos: validación analítica, choques, flippers, juego, balance de energía y auditoría. |
+| **Ejecución headless** | `npm run headless` | Corre una partida completa con guion determinista, sin interfaz, y escribe `output/partida.csv`, `output/colisiones.csv` y `output/resumen.txt`. Termina con código 1 si la energía no cierra. |
+| Headless: validación | `npm run headless:validacion` | Escenario del Avance 2 (bola rebotando contra un piso, 10 s). Escribe `output/simulacion.csv`. |
+| Headless: evidencia | `npm run headless:evidencia` | Igual que `headless`, pero escribe en `evidencia/` para versionar los resultados de referencia. |
+| Servidor de desarrollo | `npm run dev` | Abre la aplicación en `http://localhost:5173/`. |
+| Verificación de tipos | `npm run typecheck` | `tsc` para la interfaz y `tsconfig.physics.json`, que prueba que la física no usa DOM. |
+| Construcción | `npm run build` | Genera `dist/` para el despliegue (Vercel). |
 
 ---
 
-## Arquitectura y Estructura del Código
+## Cómo se juega
 
-El repositorio implementa una estricta separación de responsabilidades:
+| Control | Acción |
+| :--- | :--- |
+| `ESPACIO` (mantener y soltar) | Comprime el resorte del lanzador y lanza la bola. La pantalla muestra x, Uel y la v₀ resultante. |
+| `←` / `→` | Flipper izquierdo / derecho. |
+| `D` | Modo depuración (vectores, normales de contacto y balance de energía). |
+| Clic en un elemento | Ventana emergente que explica qué es y qué física aplica. |
+| Botones bajo la mesa | Equivalentes táctiles del teclado. |
+
+Se empieza con 3 bolas. Los bumpers dan 100 puntos y los rebotadores laterales 10. Tocar los 3 bumpers (una vez cada uno) da 500 puntos y activa un bonus de 10 s con puntos ×2. Si la bola cae entre los flippers se pierde una bola; si un lanzamiento es tan débil que la bola vuelve al carril, se puede lanzar de nuevo sin perderla.
+
+---
+
+## Arquitectura
+
+La física no sabe que la interfaz existe: `src/physics/` no usa `document`, `window` ni `canvas`, y `tsconfig.physics.json` (con `types: []`) lo verifica al compilar.
 
 ```
 ├── src/
-│   ├── physics/               # Núcleo de física puro (SI: m, kg, s, rad, N, J)
-│   │   ├── constants.ts       # Constantes del modelo (dimensiones, masas, rigideces, restituciones)
-│   │   ├── types.ts           # Interfaces de datos inmutables (Vec2, Bola, Obstaculos, EstadoGlobal)
-│   │   ├── vec2.ts            # Álgebra vectorial pura 2D
-│   │   ├── gravity.ts         # Gravedad efectiva en plano inclinado (a = g·sen θ)
-│   │   ├── integrator.ts      # Integración cinemática determinista
-│   │   ├── collisions.ts      # Detección estática y continua (CCD) contra círculos y segmentos
-│   │   ├── response.ts        # Respuesta dinámica al choque e impulso con restitución e
-│   │   ├── launcher.ts        # Modelo elástico de compresión y velocidad de lanzamiento
-│   │   ├── energy.ts          # Cálculos analíticos de K, Ug y Em
-│   │   ├── flipper.ts         # Cinemática angular de paletas (fase final)
-│   │   ├── world.ts           # Orquestador del paso temporal (avanzarSimulacion, setTheta)
-│   │   └── index.ts           # Exportación de la API pública del motor
-│   └── ui/                    # Capa de presentación y visualización web
-│       ├── renderer.ts        # Renderizado en Canvas 2D (escala métrica, bola, obstáculos, vectores)
-│       ├── controls.ts        # Enlace del panel de control (Play, Pause, Step, Reset, slider θ, presets)
-│       ├── charts.ts          # Gráficas en tiempo real de Chart.js (G1 Energías y G2 Rapidez)
-│       ├── series.ts          # Estructura de serie temporal con ventana deslizante (10 s)
-│       ├── main.ts            # Integración del bucle temporal a 240 Hz y HUD de telemetría
-│       └── style.css          # Estilo sobrio y claro (verde institucional, blanco, iconos SVG)
-├── tests/
-│   ├── physics/               # Pruebas de validación analítica, colisiones y balance energético
-│   └── ui/                    # Pruebas unitarias de componentes de interfaz (series temporales)
-├── scripts/
-│   └── headless.ts            # Ejecución por consola de 10 s de simulación con exportación CSV
-├── evidencia/
-│   └── simulacion_ejemplo.csv # Registro determinista de referencia para auditoría científica
-├── tsconfig.json              # Configuración general de TypeScript para el proyecto web
-└── tsconfig.physics.json      # Configuración que aísla la física (`types: []`, sin DOM ni Window)
+│   ├── physics/                 # Motor físico puro (SI: m, kg, s, rad, N, J)
+│   │   ├── constants.ts         # Constantes del modelo
+│   │   ├── types.ts             # Vec2, Bola, obstáculos, Flipper, EstadoGlobal, EventoColision
+│   │   ├── vec2.ts              # Álgebra vectorial 2D
+│   │   ├── gravity.ts           # Gravedad efectiva sobre el plano inclinado
+│   │   ├── integrator.ts        # Avance cinemático exacto con aceleración constante
+│   │   ├── collisions.ts        # Detección continua (CCD) contra círculos y segmentos, fijos o móviles
+│   │   ├── response.ts          # Respuesta al choque con restitución y superficie móvil
+│   │   ├── launcher.ts          # Energía elástica y velocidad de lanzamiento
+│   │   ├── energy.ts            # K, Ug y energía mecánica
+│   │   ├── flipper.ts           # Cinemática angular del flipper y velocidad vc = ω × r
+│   │   ├── world.ts             # Un paso de simulación (avanzarSimulacion)
+│   │   ├── mesa.ts              # Geometría de la mesa de juego
+│   │   ├── juego.ts             # Reglas: lanzador, puntos, bonus, vidas, drenaje, fin de partida
+│   │   ├── balance.ts           # Balance de energía auditable (ε)
+│   │   ├── auditoria.ts         # Partida con guion determinista que produce toda la evidencia
+│   │   └── index.ts             # API pública
+│   └── ui/                      # Presentación (Canvas 2D, Chart.js)
+│       ├── main.ts              # Bucle a 240 Hz, teclado, HUD, balance en vivo, CSV
+│       ├── renderer.ts          # Mesa, flippers, lanzador y modo depuración
+│       ├── charts.ts            # G1 energías, G2 rapidez, G3 energía perdida por choque
+│       ├── controls.ts          # Panel de controles
+│       ├── info.ts              # Textos de las ventanas emergentes y detección del elemento tocado
+│       ├── series.ts            # Serie temporal con ventana deslizante de 10 s
+│       └── style.css            # Tema arcade
+├── tests/physics/ · tests/ui/   # Pruebas con Vitest
+├── scripts/headless.ts          # Ejecución sin interfaz y generación de archivos
+├── evidencia/                   # Resultados de referencia versionados
+└── tsconfig.json · tsconfig.physics.json
 ```
 
 ---
 
-## Convenciones y Sistema de Unidades
+## Unidades, coordenadas y convenciones
 
-1. **Unidades del SI:** Toda la biblioteca física opera exclusivamente en metros ($m$), kilogramos ($kg$), segundos ($s$), radianes ($rad$), Newtons ($N$) y Joules ($J$).
-2. **Sistema de Coordenadas:** Origen $(0, 0)$ en la esquina superior izquierda de la mesa. El eje $+x$ avanza hacia la derecha y el eje $+y$ avanza hacia abajo en la dirección de la pendiente.
-3. **Determinismo y Pureza:** Las funciones del motor no mutan sus argumentos; toman un estado y retornan uno nuevo. Mismo estado inicial y mismo $\Delta t$ producen idéntico resultado matemático en cualquier plataforma.
+1. **SI en toda la librería:** metros, kilogramos, segundos, radianes, newtons y julios. Cualquier conversión ocurre en la interfaz.
+2. **Coordenadas:** origen en la esquina superior izquierda de la mesa; $+x$ hacia la derecha y $+y$ hacia abajo, a lo largo de la pendiente. Los ángulos se miden desde $+x$ hacia $+y$.
+3. **Funciones puras y deterministas:** ninguna función del motor modifica sus argumentos. Mismo estado, mismas entradas y mismo $\Delta t$ producen exactamente el mismo resultado. No hay azar en el motor.
+
+### Constantes del modelo (`constants.ts`)
+
+| Magnitud | Valor |
+| :--- | :--- |
+| Mesa | 0.56 m × 1.05 m, $\theta \in [3^\circ, 15^\circ]$ (inicial 6.5°) |
+| Gravedad | $g = 9.81\ \text{m/s}^2$, aceleración sobre la mesa $a = g\sin\theta$ (1.11 m/s² a 6.5°) |
+| Bola | $m = 0.08$ kg, $r = 1.3$ cm |
+| Lanzador | $k = 500$ N/m, compresión máxima 6 cm ($v_{0,\max} = 4.74$ m/s) |
+| Flipper | $L = 8$ cm, reposo 30° y activo −30° (el derecho es el espejo), $\alpha = 3000$ rad/s², $\omega_{\max} = 30$ rad/s |
+| Restituciones | bumper $e = 0.80$ · plano $e = 0.60$ · flipper $e = 0.50$ |
+| Paso de tiempo | $\Delta t = 1/240$ s |
 
 ---
 
-## Documentación de la API Pública del Motor Físico (`src/physics/`)
+## API pública del motor (`src/physics/`)
 
-### 1. Álgebra Vectorial (`vec2.ts`)
-* `sumar(a: Vec2, b: Vec2): Vec2` — Suma de vectores.
-* `restar(a: Vec2, b: Vec2): Vec2` — Resta de vectores.
-* `escalar(v: Vec2, k: number): Vec2` — Multiplicación por escalar.
-* `punto(a: Vec2, b: Vec2): number` — Producto escalar $a \cdot b$.
-* `norma(v: Vec2): number` — Magnitud Euclidiana $\|v\|$ ($m$ o $m/s$).
-* `normalizar(v: Vec2): Vec2` — Vector unitario en dirección de $v$.
-* `perpendicular(v: Vec2): Vec2` — Vector rotado $90^\circ$ $(-y, x)$.
+### Vectores (`vec2.ts`)
+`sumar`, `restar`, `escalar(v, k)`, `punto(a, b)`, `norma(v)`, `normalizar(v)`, `perpendicular(v)` $= (-y, x)$.
 
-### 2. Gravedad Efectiva (`gravity.ts`)
-* `gravedadEfectiva(g: number, theta: number): Vec2` — Aceleración sobre la mesa inclinada: $a = (0, g \sin\theta)$ en $m/s^2$.
+### Gravedad e integración
+* `gravedadEfectiva(g, theta): Vec2` — aceleración $(0,\ g\sin\theta)$ en m/s².
+* `avanzarBola(bola, aceleracion, dt): Bola` — avance exacto con aceleración constante: $p' = p + v\,\Delta t + \tfrac12 a\,\Delta t^2$, $v' = v + a\,\Delta t$.
 
-### 3. Integración Temporal (`integrator.ts`)
-* `avanzarBola(bola: Bola, aceleracion: Vec2, dt: number): Bola` — Integración analítica exacta con aceleración constante durante el paso:
-  $$p(t + \Delta t) = p(t) + v(t)\Delta t + \frac{1}{2}a\Delta t^2$$
-  $$v(t + \Delta t) = v(t) + a\Delta t$$
+### Colisiones (`collisions.ts`) y respuesta (`response.ts`)
+* `contactoBolaCirculo`, `contactoBolaSegmento` — contacto estático (profundidad y normal).
+* `impactoContinuoCirculo`, `impactoContinuoSegmento(pAnterior, pSiguiente, radio, obstaculo, vObstaculo?, dt?)` — barrido de la trayectoria; el segmento puede moverse con velocidad `vObstaculo` (m/s).
+* `primerImpacto(...)` — primer impacto cronológico del paso contra obstáculos fijos.
+* `respuestaChoque(velocidad, normal, restitucion, masa, velocidadSuperficie?)` — devuelve la velocidad de salida, el impulso y la energía disipada:
+  $$v' = v - (1 + e)\,[(v - v_s)\cdot n]\,n \qquad \Delta E = \tfrac12 m (1 - e^2)\, v_n^2$$
+  con $v_n = (v - v_s)\cdot n$ medida respecto de la superficie.
 
-### 4. Detección de Colisiones (`collisions.ts`)
-* `contactoBolaCirculo(bola, obstaculo): Contacto | null` — Contacto estático contra círculo.
-* `contactoBolaSegmento(bola, obstaculo): Contacto | null` — Contacto estático contra segmento.
-* `impactoContinuoCirculo(pAnterior, pSiguiente, radio, obstaculo): Impacto | null` — Detección continua de trayectoria contra círculo (evita efecto túnel).
-* `impactoContinuoSegmento(pAnterior, pSiguiente, radio, obstaculo, vObstaculo?, dt?): Impacto | null` — Detección continua contra segmento, con obstáculo posiblemente móvil (`vObstaculo` en m/s, `dt` en s; omitir ambos para obstáculos fijos).
-* `primerImpacto(pAnterior, pSiguiente, radio, circulos, planos): ImpactoIdentificado | null` — Determina cronológicamente la primera colisión dentro del paso.
+### Lanzador y energía
+* `energiaElastica(k, x)` $= \tfrac12 k x^2$ · `velocidadLanzamiento(x, k, m, direccion)` $= x\sqrt{k/m}$.
+* `energiaCinetica(bola)`, `energiaPotencialGravitatoria(bola, g, theta, L)` $= m g (L - y)\sin\theta$, `energiaMecanica(bola, g, theta, L, uEl?)`.
 
-### 5. Respuesta Dinámica al Impacto (`response.ts`)
-* `respuestaChoque(velocidad, normal, restitucion, masa, velocidadSuperficie?): ResultadoChoque` — Resuelve el impacto sin fricción conservando la componente tangencial e invirtiendo la componente normal según el coeficiente $e$:
-  $$v' = v - (1 + e)[(v - v_s) \cdot n] n$$
-  Calcula el impulso transmitido $J = m(v' - v)$ y la energía disipada:
-  $$\Delta E = \frac{1}{2}m(1 - e^2)v_n^2$$
+### Flippers (`flipper.ts`)
+* `crearFlipper(pivote, "izquierdo" | "derecho"): Flipper`
+* `avanzarFlipper(f, activo, dt): Flipper` — cinemática angular con aceleración $\alpha$ hasta $\omega_{\max}$; al llegar al tope se detiene.
+* `segmentoFlipper(f): ObstaculoPlano` — segmento pivote → punta.
+* `velocidadPuntoFlipper(f, p): Vec2` $= \omega \times r$ (m/s) · `velocidadContactoFlipper(f, posicionBola): Vec2` — velocidad del punto del flipper más cercano a la bola.
 
-### 6. Mecánica del Lanzador Elástico (`launcher.ts`)
-* `energiaElastica(k: number, compresion: number): number` — Energía potencial elástica $U_{el} = \frac{1}{2}kx^2$ ($J$).
-* `velocidadLanzamiento(compresion, k, masa, direccion): Vec2` — Velocidad inicial teórica por conservación elástica: $v_0 = x\sqrt{k/m}$ ($m/s$).
-
-### 7. Balance Energético (`energy.ts`)
-* `energiaCinetica(bola: Bola): number` — $K = \frac{1}{2}m\|v\|^2$ ($J$).
-* `energiaPotencialGravitatoria(bola, g, theta, largoMesa): number` — $U_g = mg(L - y)\sin\theta$ ($J$) con nivel de referencia en la base de la mesa ($y = L$).
-* `energiaMecanica(bola, g, theta, largoMesa, uEl?): number` — Energía total $E = K + U_g + U_{el}$ ($J$).
-
-### 8. Orquestador y Estado Global (`world.ts`)
-* `avanzarSimulacion(estado: EstadoGlobal, dt: number, entradas: EntradasUsuario): ResultadoPaso` — Avanza el sistema un paso $\Delta t$. Resuelve gravedad efectiva, integración, detección continua y hasta 8 rebotes múltiples por paso sin atravesamiento, devolviendo el nuevo estado y el registro de eventos de colisión. Los impactos con rapidez normal menor que `UMBRAL_REPOSO` (0.01 m/s) se tratan como contacto en reposo: no generan evento y la bola queda apoyada sobre el obstáculo (no atraviesa).
-* `setTheta(estado: EstadoGlobal, theta: number): EstadoGlobal` (alias `setAngle`) — Modifica el ángulo $\theta$ en radianes de forma pura, permitiendo ajustar la inclinación en reposo o durante la simulación.
-
-Tipos de entrada y salida de `avanzarSimulacion`:
+### Un paso de simulación (`world.ts`)
+* `avanzarSimulacion(estado, dt, entradas): ResultadoPaso` — gravedad efectiva, integración, detección continua, respuesta a hasta 8 contactos dentro del paso, movimiento de los flippers y contabilidad de energía.
+* `setTheta(estado, theta)` (alias `setAngle`) — nuevo estado con otra inclinación.
 
 | Tipo | Campos |
 | :--- | :--- |
-| `EntradasUsuario` | `flipperIzquierdo` (boolean), `flipperDerecho` (boolean), `compresionLanzador` (m) |
-| `EventoColision` | `instante` (s), `tipo` (`"circular"` o `"plano"`), `indice` (posición en su lista), `energiaDisipada` (J) |
-| `ResultadoPaso` | `estado` (`EstadoGlobal`), `eventos` (`EventoColision[]`) |
+| `EntradasUsuario` | `flipperIzquierdo`, `flipperDerecho` (boolean), `compresionLanzador` (m) |
+| `EventoColision` | `instante` (s), `tipo` (`"circular" \| "plano" \| "flipper"`), `indice`, `punto` (m), `normal` (unitaria, de la superficie a la bola), `velocidadAntes` y `velocidadDespues` (m/s), `rapidezAntes` y `rapidezDespues` (m/s), `energiaDisipada` (J, siempre ≥ 0), `trabajoFlipper` (J) |
+| `ResultadoPaso` | `estado`, `eventos`, `trabajoContactoFlipper` (J) |
+
+### Mesa y reglas del juego (`mesa.ts`, `juego.ts`)
+* `crearEstadoJuego(inclinacion?)` — mesa completa: 3 bumpers circulares, 11 planos (paredes, guías y 2 rebotadores laterales), 2 flippers y el carril del lanzador.
+* `crearPartida(inclinacion?): EstadoJuego` y `avanzarJuego(juego, dt, entradas): ResultadoJuego` — lanzamiento, puntos, bonus, drenaje, fin de partida. `ResultadoJuego.intervencion` es `"lanzamiento"`, `"drenaje"` o `null` y marca los saltos de energía que no son error del integrador.
+* `hayDrenaje(estado)`, `enCarrilEnReposo(estado)`.
+
+### Balance y auditoría (`balance.ts`, `auditoria.ts`)
+* `crearBalance`, `registrarPaso`, `registrarReposicion`, `energiaTeorica` — ver la sección de balance.
+* `simularPartidaGuionada({ duracion?, inclinacion? }): ResultadoAuditoria` — partida completa sin interfaz con todos los datos por paso, todos los choques y el balance.
 
 ---
 
-## Validación Analítica y Pruebas Unitarias
+## Decisiones de modelado
 
-La suite de Vitest certifica el cumplimiento riguroso de las leyes de Newton y la conservación energética:
+### 1. Qué se modela y qué no
+La bola es un disco rígido de masa $m$ y radio $r$ que se mueve en el plano de la mesa bajo la componente de la gravedad paralela a ella, $a = g\sin\theta$. **Se desprecian la rotación de la bola y la fricción**: no hay rodadura (que reduciría la aceleración a $\tfrac57 g\sin\theta$) ni efecto de giro en los rebotes. Es el modelo que pide el anexo (rebotes con coeficiente de restitución y energía disipada por impacto) y su dominio de validez es el de velocidades moderadas sin giro apreciable.
 
-1. **Caída por Plano Inclinado (`tests/physics/analytic.test.ts`):** Valida que la aceleración numérica coincida con $a = g\sin\theta$ (error $< 10^{-12}$) y que el tiempo de caída para recorrer una distancia $d$ satisfaga la solución cerrada $t = \sqrt{2d/a}$ con tolerancia inferior a $10^{-9}\text{ m}$.
-2. **Balance del Lanzador (`tests/physics/launcher.test.ts`):** Certifica la equivalencia $\frac{1}{2}kx^2 = \frac{1}{2}mv_0^2$ y que la bola supere la longitud del carril inicial.
-3. **Conservación de la Energía (`tests/physics/energy.test.ts`):** En ausencia de colisiones o con $e = 1.0$, la energía mecánica $E = K + U_g$ se mantiene constante dentro del $1\%$ tras 10 s de evolución temporal continua.
-4. **Disipación Exacta por Choque (`tests/physics/response.test.ts`):** Confirma que cada impacto disipe exactamente $\Delta E = \frac{1}{2}m(1 - e^2)v_n^2$ con tolerancia relativa de $10^{-9}$.
-5. **Balance Energético Global del Orquestador (`tests/physics/world.test.ts`):** Comprueba que en cada paso se cumpla $E_{antes} - E_{despues} = \sum \Delta E$ con tolerancia absoluta de $10^{-5}\text{ J}$, y que $E_0 - E_f$ coincida con la sumatoria de energía disipada en todos los rebotes.
-6. **Contacto en reposo (`tests/physics/world.test.ts`):** Tras 20 s con $e = 0.60$ la bola queda apoyada en $y = 0.70 - r$ (tolerancia $10^{-6}\text{ m}$) y nunca atraviesa el piso.
+### 2. Integrador
+Entre dos eventos la aceleración es constante, así que el avance $p' = p + v\Delta t + \tfrac12 a\Delta t^2$, $v' = v + a\Delta t$ es la **solución exacta**: no hay error de truncamiento y la energía mecánica se conserva hasta el redondeo mientras no haya impactos. Los métodos alternativos no aportan nada aquí: Euler explícito tiene error $O(\Delta t)$ y gana energía; Euler semi-implícito y Verlet son iguales de exactos pero con más pasos; RK4 evalúa cuatro veces la aceleración para resolver un problema que ya tiene solución cerrada. El costo es $O(1)$ por paso. Toda la imprecisión numérica viene del manejo de eventos (choques, flippers), y por eso se mide con el residuo $\varepsilon$ del balance de energía.
 
----
+### 3. Paso de tiempo y contactos múltiples
+Paso fijo $\Delta t = 1/240$ s. La interfaz acumula tiempo real y ejecuta un número entero de pasos por cuadro (máximo 16), de modo que la simulación es la misma a cualquier velocidad de pantalla. Dentro de un paso se resuelven hasta 8 contactos (`MAX_CONTACTOS_POR_PASO`), cada uno con el tiempo restante del paso.
 
-## Escenario Headless y Auditoría de Telemetría
+### 4. Detección continua de colisiones
+A la rapidez máxima del lanzador la bola avanza $4.74/240 = 1.98$ cm por paso, más que su radio (1.3 cm), y las paredes tienen espesor cero: con detección solo por solapamiento la bola atravesaría paredes y flippers. Por eso cada paso hace un **barrido** de la trayectoria contra círculos y segmentos (cara y extremos) y resuelve el primer impacto en su instante exacto. Una corrección de penetración al final del paso cubre solapamientos por redondeo.
 
-El comando `npm run headless` ejecuta una simulación automatizada sin interfaz gráfica durante $t = 10.0\text{ s}$ ($\Delta t = 1/240\text{ s}$, 2400 pasos) con una bola soltada desde $(0.28, 0.10)\text{ m}$ con $\theta = 6.5^\circ$ rebotando contra un piso en $y = 0.70\text{ m}$ ($e = 0.60$).
+### 5. Restitución y energía disipada
+Cada tipo de obstáculo tiene su coeficiente $e$ (modelo de Newton): bumper 0.80, plano 0.60, flipper 0.50. En cada impacto se invierte la componente normal de la velocidad relativa a la superficie multiplicada por $e$ y se conserva la tangencial (sin fricción). La energía disipada es $\Delta E = \tfrac12 m(1-e^2)v_n^2$: el bumper pierde el 36 % de la energía de su velocidad normal, el plano el 64 % y el flipper (en reposo) el 75 %. La restitución medida en cada choque queda registrada en `colisiones.csv` y coincide con la declarada con error del orden de $10^{-15}$.
 
-Genera `output/simulacion.csv` con las siguientes columnas para análisis científico:
-* `t_s`: Tiempo simulado ($s$).
-* `x_m`, `y_m`: Coordenadas de posición ($m$).
-* `vx_m_s`, `vy_m_s`: Componentes de velocidad ($m/s$).
-* `K_J`: Energía cinética ($J$).
-* `Ug_J`: Energía potencial gravitatoria ($J$).
-* `Uel_J`: Energía elástica ($J$).
-* `E_J`: Energía mecánica total ($J$).
-* `colisiones`: Número de impactos detectados en el paso.
-* `E_disipada_J`: Joules disipados durante los impactos del paso.
+**Contacto en reposo.** Si la rapidez normal del impacto es menor que 0.01 m/s (`UMBRAL_REPOSO`) no se genera evento: la bola se apoya, la superficie anula la componente de la aceleración que la empuja (la fuerza normal no hace trabajo) y la bola sigue deslizando por la tangente. Esto evita rebotes infinitos y evita que la bola se quede pegada a una guía inclinada.
 
----
+### 6. Flippers
+El flipper es un segmento rígido que gira alrededor de su pivote con aceleración angular constante hasta $\omega_{\max} = 30$ rad/s y se detiene al llegar a su tope. Recorrer los 60° entre reposo y activo toma unos 0.04 s y la punta alcanza $\omega_{\max}L = 2.4$ m/s.
 
-## Interfaz de Usuario y Características Interactivas
+* **Velocidad de salida.** La superficie en el punto de contacto se mueve con $v_c = \omega \times r$, donde $r$ va del pivote al punto del segmento más cercano a la bola. El choque usa la velocidad relativa, de modo que la bola sale con una velocidad que **depende de dónde la golpea el flipper y de su velocidad angular**. Para una bola en reposo: $|v'| = (1+e)\,\omega\, r$, hasta 3.6 m/s en la punta.
+* **Barrido.** El flipper puede arrancar en reposo y acelerar dentro del mismo paso, por lo que usar su velocidad al inicio del paso lo haría «invisible» para la detección. El barrido usa el desplazamiento del punto de contacto durante el paso dividido entre $\Delta t$.
+* **Energía.** El flipper entrega energía a la bola. Se registra en `trabajoFlipper` (en impactos) y `trabajoContactoFlipper` (cuando empuja o lleva a la bola sin un impacto nítido). Un flipper en reposo no puede hacer trabajo, y su residuo numérico no se le atribuye.
+* **Simplificaciones declaradas.** El flipper se modela como segmento de espesor cero (el grosor dibujado no interviene en el choque); y bajo contacto sostenido una bola puede registrar dos o tres choques en el mismo paso, comportamiento coherente con una bola atrapada entre la superficie móvil y su propio rebote.
 
-* **Diseño Sobrio y Académico:** Paleta de colores clara estructurada en verde institucional CENFOTEC (`#15803d`), blanco y gris neutro pizarra (`#f1f5f9`, `#e2e8f0`), con iconos vectoriales SVG.
-* **Control de Inclinación:** Control deslizante calibrado en el rango reglamentario $\theta \in [3.0^\circ, 15.0^\circ]$, con visualización simultánea en grados y radianes, actualizando en tiempo real la aceleración $a = g\sin\theta$. Cambiar $\theta$ reinicia la simulación ($\theta$ es constante durante la partida).
-* **Controles de Laboratorio:** Iniciar, Pausar, Paso a paso ($\Delta t = 1/240\text{ s}$), Reiniciar y selector de velocidad de reproducción ($0.25\times, 0.50\times, 1.00\times, 2.00\times$) para inspección de colisiones en cámara lenta.
-* **Interacción Directa en Mesa:** Posibilidad de hacer clic sobre cualquier punto de la mesa para posicionar y soltar la bola instantáneamente.
-* **Escenarios Preconfigurados:**
-  1. *Validación Headless:* Plano en $y = 0.70\text{ m}$ ($e = 0.60$).
-  2. *Mesa con Bumpers:* Mesa completa con paredes laterales y parachoques circulares ($e = 0.80$).
-  3. *Caída Libre:* Plano libre sin obstáculos para verificación analítica de tiempos y aceleración.
-* **Doble Panel Gráfico en Tiempo Real (Chart.js):**
-  * **G1 — Energías vs. Tiempo:** energía cinética (K), potencial gravitatoria (Ug), elástica del lanzador (Uel) y energía total (E), con disipación escalonada en cada rebote.
-  * **G2 — Rapidez vs. Tiempo:** Curva continua de rapidez con marcadores rojos discretos en cada evento de impacto.
-* **Exportador Telemétrico:** Botón de descarga de CSV con la sesión en vivo para análisis y auditoría.
+### 7. Lanzador
+Resorte lineal de constante $k$: al soltarlo toda su energía pasa a la bola, $\tfrac12 kx^2 = \tfrac12 m v_0^2$, por lo que $v_0 = x\sqrt{k/m}$ (hasta 4.74 m/s). Con $\theta = 6.5^\circ$ la bola necesita unos 1.8 cm de compresión para salir del carril. Mientras el usuario comprime el resorte, el trabajo que realiza es energía que entra al sistema y se registra como intervención.
+
+### 8. Estructura de ingeniería y pruebas
+* **Separación de responsabilidades:** la física no depende de la interfaz y esto se verifica al compilar con `types: []`.
+* **Estrategia de pruebas:** validación analítica (caída por el plano, lanzador, conservación), propiedades de la respuesta al choque, contratos de los flippers, pruebas de robustez de la partida (la bola nunca sale de la mesa ni se queda pegada), y una auditoría de energía y de determinismo de 26 s de partida completa.
 
 ---
 
-## Estado del Proyecto
+## Balance de energía y auditoría
 
-### Requisitos del Avance 2:
-- [x] Motor de física puro, determinista y desacoplado (en SI, sin DOM ni canvas).
-- [x] Suite de pruebas unitarias y de validación analítica pasando al 100% (55 pruebas).
-- [x] Script headless ejecutable que genera el archivo CSV reproducible con 10 s de datos.
-- [x] Interfaz interactiva desplegable con manipulación de parámetros ($\theta \in [3^\circ, 15^\circ]$, Play, Pause, Step, Reset).
-- [x] Gráficas en tiempo real de Energías vs. Tiempo (G1) y Rapidez vs. Tiempo (G2) con unidades SI.
+Cada julio de energía queda explicado o se reporta como error numérico:
 
-### Trabajo para la Entrega Final:
-- [ ] `flipper.ts`: impacto con vc = ω × r (el flipper derecho es simétrico).
-- [ ] Lanzador con ESPACIO y flippers con ← y →.
-- [ ] Marcador, 3 vidas, drenaje y fin de partida.
-- [ ] Obstáculos de al menos dos geometrías y modo bonificación.
-- [ ] Gráfica G3: energía disipada por colisión, por tipo de obstáculo.
-- [ ] Modo depuración (tecla D): vector de velocidad, normales de contacto y balance de energía.
-- [ ] Pulido, pruebas de robustez y ensayo de la exposición.
+$$E_{\text{real}} = E_0 - \sum \Delta E_{\text{disipada}} + \sum W_{\text{flipper}} \pm \sum W_{\text{intervenciones}} + \varepsilon$$
+
+* **Disipada:** $\tfrac12 m (1-e^2)v_n^2$ en cada choque.
+* **Flipper:** trabajo que entrega a la bola.
+* **Intervenciones:** lo que entra desde fuera del modelo, como el trabajo del usuario al comprimir el resorte y la reposición de la bola tras un drenaje o un clic en un laboratorio.
+* **ε:** residuo del integrador; si el modelo es consistente debe ser ≈ 0.
+
+El modo depuración muestra este balance en vivo sobre la mesa con la leyenda «cierra» o «no cierra» según $|\varepsilon| < 0.1$ mJ. Valores de referencia de la partida con guion (Node 22): ε acumulado $-7.4\times10^{-6}$ J y máximo por paso $2.1\times10^{-7}$ J, frente a una energía disipada total de 2.46 J.
+
+---
+
+## Ejecución headless y auditoría de telemetría
+
+`npm run headless` simula, sin interfaz, una partida completa con un **guion determinista** (sin azar):
+
+* En cada espera el lanzador se comprime a 0.04 m/s durante 1.0 s ($x = 4$ cm, $v_0 = 3.16$ m/s) y se suelta.
+* Cada flipper se acciona 0.2 s cada 0.8 s; el derecho va desfasado medio período.
+* Inclinación $6.5^\circ$, $\Delta t = 1/240$ s, hasta 60 s o hasta perder las 3 bolas.
+
+Resultado de referencia: 6300 pasos (26.25 s), 3 lanzamientos, 3 drenajes, 72 choques (3 bumper, 47 pared o rebotador, 22 flipper) y marcador final 880.
+
+### Archivos generados
+
+**`partida.csv`** (un renglón por paso): `t_s`, `x_m`, `y_m`, `vx_m_s`, `vy_m_s`, `K_J`, `Ug_J`, `Uel_J`, `E_J`, `fase`, `marcador`, `vidas`, `flipper_izq_rad`, `flipper_der_rad`, `colisiones`, `E_disipada_J`, `E_aportada_flipper_J`, `intervencion`, `balance_residuo_J`.
+
+**`colisiones.csv`** (un renglón por choque): `t_s`, `tipo`, `indice`, `x_m`, `y_m` (punto de contacto), `nx`, `ny` (normal unitaria), `rapidez_antes_m_s`, `rapidez_despues_m_s`, `vn_antes_m_s`, `vn_despues_m_s`, `e_declarada`, `e_medida` (vacía en flippers, cuya superficie se mueve), `E_disipada_J`, `E_flipper_J`.
+
+**`resumen.txt`:** conteos, el balance de energía completo, el veredicto y el SHA-256 de `partida.csv`.
+
+### Cómo auditar sin abrir la interfaz
+1. `npm run headless` — el código de salida es 0 solo si el balance cierra.
+2. En `colisiones.csv`, comprobar que `e_medida` es igual a `e_declarada` y que $\Delta E = \tfrac12 m(1-e^2)v_n^2$ con `vn_antes_m_s`.
+3. En `partida.csv`, comprobar que `balance_residuo_J` es del orden de $10^{-7}$ J en todos los pasos y que los saltos de energía coinciden con las filas donde `intervencion` no está vacía.
+4. Ejecutar dos veces y comparar el SHA-256 del resumen: con la misma versión de Node debe ser idéntico.
+
+`npm run headless:evidencia` escribe los mismos archivos en `evidencia/`, que se versiona (la carpeta `output/` está en `.gitignore`).
+
+---
+
+## Interfaz y gráficas
+
+* **Mesa de juego** con tema arcade, flippers con forma, bumpers que destellan al golpearlos y lanzador con resorte animado.
+* **Gráficas en tiempo real (ventana de 10 s, ejes etiquetados con unidades):**
+  * **G1 · Energía de la bola:** cinética, potencial, resorte del lanzador y total; la total baja un escalón en cada choque.
+  * **G2 · Rapidez de la bola:** la curva sube hasta el pico, el choque se marca en ese pico y la rapidez cae justo después.
+  * **G3 · Energía perdida en cada choque:** una barra por choque, por tipo de obstáculo.
+  * Los triángulos rosa marcan el lanzamiento y la reposición de la bola: el salto de energía en esos instantes es una intervención, no un error del integrador.
+* **Modo depuración (`D`):** velocidad y aceleración de la bola, velocidad de la punta de cada flipper, y en cada colisión la normal $n$ con la velocidad de entrada $v^-$ y de salida $v^+$; además, el balance de energía en vivo.
+* **Inclinación:** al mover el control deslizante la mesa se inclina en una animación visual con el ángulo; el nuevo ángulo se aplica al soltar.
+* **Laboratorios:** tres escenarios de validación en los que un clic coloca la bola; «Reiniciar» la devuelve al último punto elegido.
+* **Exportación CSV** de la sesión interactiva, con las columnas `E_aportada_flipper_J`, `intervencion` y `balance_residuo_J`.
+
+---
+
+## Validación y pruebas
+
+`npm test` ejecuta 108 pruebas (Vitest):
+
+| Archivo | Qué valida |
+| :--- | :--- |
+| `analytic.test.ts` | Aceleración $a = g\sin\theta$ y tiempo de caída $t = \sqrt{2d/a}$ con tolerancia $10^{-9}$ m. |
+| `launcher.test.ts` | $\tfrac12 kx^2 = \tfrac12 m v_0^2$. |
+| `energy.test.ts` | Conservación de la energía mecánica (1 % en 10 s sin disipación). |
+| `response.test.ts` | Disipación exacta por choque y velocidad de salida con superficie móvil. |
+| `collisions.test.ts` | Detección continua contra círculos y segmentos, incluida la bola rápida. |
+| `world.test.ts` | Balance por paso con tolerancia $10^{-5}$ J; contacto en reposo sin atravesar el piso. |
+| `flipper.test.ts` | Cinemática angular, $v_c = \omega \times r$, salida $(1+e)\omega r$ y dependencia lineal con $\omega$ y con el punto de golpe. |
+| `world-flipper.test.ts` | Flipper dentro del paso: aporte de energía, simetría izquierda y derecha, sin efecto túnel. |
+| `juego.test.ts` | Mesa, lanzador, vidas, drenaje, bonus, lanzamiento débil, bola pegada y partidas de 40 s sin salirse de la mesa. |
+| `balance.test.ts` | Registro del balance y 40 s de partida con residuo menor que $10^{-4}$ J; normales de contacto y $v_n^+ = -e\,v_n^-$. |
+| `auditoria.test.ts` | La partida del headless: determinista, recorre todo el juego, la energía cierra y la restitución medida coincide con la declarada. |
+
+---
+
+## Estado del proyecto
+
+### Requisitos del anexo del Proyecto 6
+- [x] Mesa inclinada: la bola se desplaza bajo la componente de la gravedad paralela al plano.
+- [x] Lanzador con energía ajustable por el usuario.
+- [x] Obstáculos de dos geometrías (circulares y planos) con restitución declarada y distinta por tipo.
+- [x] Dos flippers controlables; la velocidad de salida depende del punto de golpe y de la velocidad angular.
+- [x] Detección continua que impide atravesar obstáculos y paredes a alta velocidad.
+- [x] Marcador, vidas, condición de fin de partida y modo de bonificación.
+- [x] Modo de depuración conmutable con vectores de velocidad, normales de contacto y balance de energía en vivo.
+- [x] Gráficas: energías (cinética, potencial, elástica y total) con la disipación escalonada, rapidez con los instantes de colisión marcados, y energía perdida por choque.
