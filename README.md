@@ -6,6 +6,9 @@ Juego de pinball para navegador cuya física está escrita desde cero en TypeScr
 
 ---
 
+## URL del despliegue
+https://proyecto-fisica1.vercel.app/
+
 ## Comandos
 
 | Acción | Comando | Qué hace |
